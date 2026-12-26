@@ -1,0 +1,15 @@
+.build/
+.swiftpm/
+dist/
+.DS_Store
+PostgreSQL-Lab/
+opencode.json
+*.sqlite*
+*.db
+*.pem
+*.key
+*.p12
+.env*
+*.xcuserstate
+xcuserdata/
+__pycache__/
