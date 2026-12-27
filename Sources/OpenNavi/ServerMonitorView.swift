@@ -152,7 +152,9 @@ struct ServerMonitorView: View {
     let killProcess: @MainActor (String, Bool) async throws -> Void
     let sqliteMaintain: @MainActor (String) async throws -> String
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Label(ui("服务器监控"), systemImage: "waveform.path.ecg").font(.title3.weight(.semibold))
@@ -164,7 +166,7 @@ struct ServerMonitorView: View {
                 Button(ui("刷新"), systemImage: "arrow.clockwise") { refresh() }.disabled(vm.loading)
                 Button(ui("关闭")) { dismiss() }
             }
-            .padding(16).background(.bar)
+            .padding(16).background(WorkbenchPalette.canvas)
             Divider()
 
             if let snap = vm.snapshot {

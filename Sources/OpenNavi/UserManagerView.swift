@@ -75,7 +75,9 @@ struct UserManagerView: View {
 
     @StateObject private var vm = UserManagerViewModel()
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Label((AppLanguage.english ? "Users & Privileges (\(engine.rawValue))" : "用户与权限管理（\(engine.rawValue)）"), systemImage: "person.badge.key").font(.title3.weight(.semibold))
@@ -83,7 +85,7 @@ struct UserManagerView: View {
                 Button(ui("刷新"), systemImage: "arrow.clockwise") { refresh() }
                 Button(ui("关闭")) { dismiss() }
             }
-            .padding(16).background(.bar)
+            .padding(16).background(WorkbenchPalette.canvas)
             Divider()
 
             if engine == .sqlite {
@@ -116,7 +118,7 @@ struct UserManagerView: View {
                                     HStack {
                                         Spacer()
                                         Button(ui("创建账号"), systemImage: "person.badge.plus") { createUser() }
-                                            .buttonStyle(.borderedProminent)
+                                            .buttonStyle(WorkbenchButtonStyle(primary: true))
                                             .disabled(vm.busy || vm.newUsername.trimmingCharacters(in: .whitespaces).isEmpty)
                                     }
                                 }.padding(8)
@@ -136,7 +138,7 @@ struct UserManagerView: View {
                                         }
                                         HStack {
                                             Button(ui("授予 GRANT"), systemImage: "checkmark.shield") { applyGrant(revoke: false, user: sel) }
-                                                .buttonStyle(.borderedProminent)
+                                                .buttonStyle(WorkbenchButtonStyle(primary: true))
                                             Button(ui("撤销 REVOKE"), systemImage: "xmark.shield") { applyGrant(revoke: true, user: sel) }
                                             Spacer()
                                             Button(ui("删除账号"), role: .destructive) { dropUser(sel) }

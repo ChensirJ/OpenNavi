@@ -318,7 +318,9 @@ struct TableDesignerView: View {
         self.execute = execute
     }
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         let ddl = vm.draft.generateDDL()
         let validationErrors = vm.draft.validationErrors()
         let executable = validationErrors.isEmpty && !ddl.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("--")
@@ -353,9 +355,8 @@ struct TableDesignerView: View {
                 .background(Color.accentColor.opacity(0.14), in: Capsule())
                 .foregroundStyle(Color.accentColor)
             Spacer()
-            Picker("", selection: $vm.activeTab) {
-                ForEach(TableDesignerViewModel.Tab.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().frame(width: AppLanguage.english ? 270 : 210)
+            WorkbenchSegments("", selection: $vm.activeTab, items: TableDesignerViewModel.Tab.allCases) { ui($0.rawValue) }
+                .frame(width: AppLanguage.english ? 285 : 210)
             switch vm.activeTab {
             case .columns:
                 Button(ui("添加列"), systemImage: "plus") {
@@ -375,7 +376,7 @@ struct TableDesignerView: View {
             Button(ui("关闭")) { dismiss() }
         }
         .padding(16)
-        .background(.bar)
+        .background(WorkbenchPalette.canvas)
     }
 
     private var tableMetaBar: some View {
@@ -584,8 +585,8 @@ struct TableDesignerView: View {
                                 TextField("dept_id", text: $fk.column).textFieldStyle(.roundedBorder).frame(width: 130)
                                 TextField("departments", text: $fk.referencedTable).textFieldStyle(.roundedBorder).frame(width: 150)
                                 TextField("id", text: $fk.referencedColumn).textFieldStyle(.roundedBorder).frame(width: 120)
-                                Picker("", selection: $fk.onDelete) { ForEach(actions, id: \.self) { Text($0).tag($0) } }.labelsHidden().frame(width: 125)
-                                Picker("", selection: $fk.onUpdate) { ForEach(actions, id: \.self) { Text($0).tag($0) } }.labelsHidden().frame(width: 125)
+                                WorkbenchChoice("", selection: $fk.onDelete, display: { Text(fk.onDelete) }) { ForEach(actions, id: \.self) { Text($0).tag($0) } }.labelsHidden().frame(width: 125)
+                                WorkbenchChoice("", selection: $fk.onUpdate, display: { Text(fk.onUpdate) }) { ForEach(actions, id: \.self) { Text($0).tag($0) } }.labelsHidden().frame(width: 125)
                                 Spacer()
                                 Button(role: .destructive) {
                                     vm.draft.foreignKeys.removeAll { $0.id == fk.id }
@@ -647,11 +648,11 @@ struct TableDesignerView: View {
                     }
                 }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(WorkbenchButtonStyle(primary: true))
             .disabled(vm.running || !executable)
         }
         .padding(16)
-        .background(.bar)
+        .background(WorkbenchPalette.canvas)
     }
 }
 
@@ -666,7 +667,9 @@ struct TableDDLView: View {
     let payload: TableDDLPayload
     let sendToEditor: (String) -> Void
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Label((AppLanguage.english ? "Object DDL · \(payload.object.label)" : "对象 DDL · \(payload.object.label)"), systemImage: "doc.plaintext")

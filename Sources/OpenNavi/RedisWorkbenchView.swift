@@ -217,7 +217,9 @@ struct RedisWorkbenchView: View {
         self.autoConnect = autoConnect
     }
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(spacing: 0) {
             connectionBar
             Divider()
@@ -261,19 +263,19 @@ struct RedisWorkbenchView: View {
             TextField(ui("主机"), text: $vm.settings.host).textFieldStyle(.roundedBorder).frame(width: 125)
             TextField(ui("端口"), text: $vm.settings.port).textFieldStyle(.roundedBorder).frame(width: 65)
             SecureField(ui("密码（可选）"), text: $vm.settings.password).textFieldStyle(.roundedBorder).frame(width: AppLanguage.english ? 150 : 110)
-            Picker("DB", selection: Binding(get: { vm.settings.database }, set: { vm.switchDatabase($0) })) {
+            WorkbenchChoice("DB", selection: Binding(get: { vm.settings.database }, set: { vm.switchDatabase($0) }), showTitle: false, display: { Text("DB \(vm.settings.database)") }) {
                 ForEach(0..<16, id: \.self) { db in Text("DB \(db)").tag(db) }
             }.labelsHidden().frame(width: 78)
             if vm.connected {
                 Button(ui("断开")) { vm.disconnect() }
                 Button(ui("新建 Key"), systemImage: "plus") { vm.showNewKey.toggle() }
             } else {
-                Button(ui("连接"), systemImage: "bolt.fill") { vm.connect() }.buttonStyle(.borderedProminent)
+                Button(ui("连接"), systemImage: "bolt.fill") { vm.connect() }.buttonStyle(WorkbenchButtonStyle(primary: true))
             }
             Spacer()
             Button(ui("关闭")) { dismiss() }
         }
-        .padding(12).background(.bar)
+        .padding(12).background(WorkbenchPalette.canvas)
     }
 
     private var keySidebar: some View {
@@ -289,11 +291,11 @@ struct RedisWorkbenchView: View {
                 VStack(spacing: 6) {
                     TextField(ui("新 Key 名称"), text: $vm.newKeyName).textFieldStyle(.roundedBorder)
                     HStack {
-                        Picker(ui("类型"), selection: $vm.newKeyKind) {
+                        WorkbenchChoice(ui("类型"), selection: $vm.newKeyKind, showTitle: false, display: { Text(vm.newKeyKind.capitalized) }) {
                             Text("String").tag("string"); Text("Hash").tag("hash")
                             Text("List").tag("list"); Text("Set").tag("set"); Text("ZSet").tag("zset")
                         }.labelsHidden()
-                        Button(ui("创建")) { vm.createNewKey() }.buttonStyle(.borderedProminent)
+                        Button(ui("创建")) { vm.createNewKey() }.buttonStyle(WorkbenchButtonStyle(primary: true))
                     }
                     TextField(ui("初始值"), text: $vm.newKeyValue).textFieldStyle(.roundedBorder)
                 }.padding(8).background(Color(nsColor: .controlBackgroundColor))
@@ -329,7 +331,7 @@ struct RedisWorkbenchView: View {
                     HStack {
                         Spacer()
                         Button(ui("保存 String 值"), systemImage: "checkmark.circle.fill") { vm.saveString() }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(WorkbenchButtonStyle(primary: true))
                     }
                 case "hash":
                     HStack {

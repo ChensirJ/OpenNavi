@@ -35,7 +35,9 @@ struct DataReviewView: View {
     @Environment(\.dismiss) private var dismiss
     let save: @MainActor (Set<Int>) async throws -> Int
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(ui("数据比较")).font(.title2)
             HStack(spacing: 14) {
@@ -48,10 +50,8 @@ struct DataReviewView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 HStack {
-                    Picker(ui("差异"), selection: $model.filter) {
-                        Text(ui("全部")).tag(nil as SyncDifference.Kind?)
-                        ForEach(SyncDifference.Kind.allCases, id: \.self) { kind in Text(ui(kind.rawValue)).tag(Optional(kind)) }
-                    }.pickerStyle(.segmented).frame(maxWidth: 315)
+                    WorkbenchSegments(ui("差异"), selection: $model.filter, items: [nil] + SyncDifference.Kind.allCases.map(Optional.some)) { $0.map { ui($0.rawValue) } ?? ui("全部") }
+                        .frame(width: 300)
                     Spacer()
                     Button(ui("选择此筛选结果")) { model.selected.formUnion(model.filtered.map(\.id)) }
                         .disabled(model.finished || model.saving || model.filtered.isEmpty)
@@ -75,7 +75,7 @@ struct DataReviewView: View {
                 if model.saving { ProgressView().controlSize(.small) }
                 if !model.plan.differences.isEmpty {
                     Text((AppLanguage.english ? "\(model.selected.count) rows selected" : "已选 \(model.selected.count) 行")).font(.caption).foregroundStyle(.secondary)
-                    Button(ui("同步所选行…")) { model.confirming = true }.buttonStyle(.borderedProminent)
+                    Button(ui("同步所选行…")) { model.confirming = true }.buttonStyle(WorkbenchButtonStyle(primary: true))
                         .disabled(model.selected.isEmpty || model.saving || model.finished)
                 }
             }

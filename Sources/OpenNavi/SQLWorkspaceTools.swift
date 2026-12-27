@@ -83,21 +83,22 @@ struct QueryHistoryView: View {
         }
     }
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Label(ui("查询历史"), systemImage: "clock.arrow.circlepath").font(.title3.weight(.semibold))
                 Spacer()
-                Picker(ui("状态"), selection: $vm.filterStatus) {
-                    ForEach(QueryHistoryViewModel.StatusFilter.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 180)
+                WorkbenchSegments(ui("状态"), selection: $vm.filterStatus, items: QueryHistoryViewModel.StatusFilter.allCases) { ui($0.rawValue) }
+                    .frame(width: 187)
                 TextField(ui("搜索 SQL 或连接"), text: $vm.search)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 200)
                 Button(ui("清空"), role: .destructive) { store.clear() }.disabled(store.entries.isEmpty)
                 Button(ui("关闭")) { dismiss() }
             }
-            .padding(16).background(.bar)
+            .padding(16).background(WorkbenchPalette.canvas)
             Divider()
             if filtered.isEmpty {
                 ContentUnavailableView(ui("暂无查询历史"), systemImage: "clock",
@@ -132,12 +133,12 @@ struct QueryHistoryView: View {
                             Button(ui("复制"), systemImage: "doc.on.doc") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(entry.sql, forType: .string)
-                            }.buttonStyle(.bordered)
-                            Button(ui("删除"), systemImage: "trash", role: .destructive) { store.remove(entry.id) }.buttonStyle(.bordered)
+                            }.buttonStyle(WorkbenchButtonStyle())
+                            Button(ui("删除"), systemImage: "trash", role: .destructive) { store.remove(entry.id) }.buttonStyle(WorkbenchButtonStyle())
                             Button(ui("载入编辑器"), systemImage: "arrow.up.forward.app") {
                                 onUseSQL(entry.sql)
                                 dismiss()
-                            }.buttonStyle(.bordered)
+                            }.buttonStyle(WorkbenchButtonStyle())
                         }.controlSize(.small)
                     }
                     .padding(.vertical, 4)
@@ -243,7 +244,9 @@ struct SQLSnippetsView: View {
         }
     }
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Label(ui("SQL 代码片段"), systemImage: "text.badge.star").font(.title3.weight(.semibold))
@@ -253,7 +256,7 @@ struct SQLSnippetsView: View {
                 Button(ui("新建片段"), systemImage: "plus") { vm.showAdd.toggle() }
                 Button(ui("关闭")) { dismiss() }
             }
-            .padding(16).background(.bar)
+            .padding(16).background(WorkbenchPalette.canvas)
             Divider()
             if vm.showAdd {
                 VStack(alignment: .leading, spacing: 8) {
@@ -274,7 +277,7 @@ struct SQLSnippetsView: View {
                                       sql: vm.newSQL)
                             vm.newTitle = ""; vm.newSQL = ""; vm.showAdd = false
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(WorkbenchButtonStyle(primary: true))
                         .disabled(vm.newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || vm.newSQL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
@@ -303,8 +306,8 @@ struct SQLSnippetsView: View {
                         Button(ui("插入编辑器"), systemImage: "arrow.up.forward.app") {
                             onInsert(snippet.sql)
                             dismiss()
-                        }.buttonStyle(.bordered)
-                    }.buttonStyle(.bordered).controlSize(.small)
+                        }.buttonStyle(WorkbenchButtonStyle())
+                    }.buttonStyle(WorkbenchButtonStyle()).controlSize(.small)
                 }
                 .padding(.vertical, 4)
             }
@@ -344,7 +347,9 @@ struct CellInspectorView: View {
         return payload.value ?? "NULL"
     }
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label((AppLanguage.english ? "Cell · Row \(payload.rowNumber) · \(payload.column)" : "单元格检视 · 第 \(payload.rowNumber) 行 · \(payload.column)"), systemImage: "doc.text.magnifyingglass")

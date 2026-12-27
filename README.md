@@ -19,6 +19,8 @@ OpenNavi is built with SwiftUI and AppKit. Run a query, inspect a value, edit a 
 
 ## Quick start
 
+[Download the OpenNavi 1.0.8 installer and checksum](https://github.com/ChensirJ/OpenNavi/releases/tag/v1.0.8) for Apple Silicon on macOS 14+. This package is not Developer ID signed or notarized, so macOS may block installation.
+
 Install full Xcode and Homebrew. The following builds a local app from source. The repository does not ship an Apple-notarized installer.
 
 ```sh
@@ -63,6 +65,8 @@ Select **Chart**, set **Category** to `month` and **Measure** to `sales`. June s
 - **Find an object:** search the sidebar and switch between tables/views, routines, triggers, indexes and sequences where supported. Use the context menu to inspect DDL, copy a name or generate a SELECT statement.
 
 ## SQL
+
+Click **+** in the tab bar to open a separate session in the current database. Transactions stay in their original tab. If you are disconnected, the new tab starts disconnected too.
 
 Run the selected text, or the entire editor if nothing is selected. Query tabs keep separate drafts and results. Use line numbers, syntax highlighting, completion, find/replace, formatting and **Explain** to inspect execution plans. Open an existing SQL file from **Tools**.
 

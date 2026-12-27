@@ -53,40 +53,38 @@ struct DashboardCardEditor: View {
         return ChartSource(schema: table.schema, table: table.name, category: category, metric: metric, view: table.isView)
     }
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label(ui("配置图表"), systemImage: "chart.bar.fill").font(.title2.bold())
             Form {
                 TextField(ui("标题"), text: $card.title)
-                Picker(ui("图表"), selection: $card.kind) {
-                    Label(ui("柱状图"), systemImage: "chart.bar.fill").tag(DashboardCard.Kind.bar)
-                    Label(ui("折线图"), systemImage: "chart.xyaxis.line").tag(DashboardCard.Kind.line)
-                    Label(ui("面积图"), systemImage: "waveform.path.ecg.rectangle").tag(DashboardCard.Kind.area)
-                    Label(ui("环形图"), systemImage: "circle.circle").tag(DashboardCard.Kind.donut)
-                    Label(ui("饼图"), systemImage: "chart.pie.fill").tag(DashboardCard.Kind.pie)
-                    Label(ui("散点图"), systemImage: "circle.grid.3x3.fill").tag(DashboardCard.Kind.scatter)
-                    Label(ui("条形图"), systemImage: "chart.bar.xaxis").tag(DashboardCard.Kind.horizontal)
-                }.pickerStyle(.menu)
-                Picker(ui("聚合"), selection: $card.aggregate) {
+                WorkbenchChoice(ui("图表"), selection: $card.kind, display: { Label(card.kind.caption, systemImage: card.kind.symbol) }) {
+                    ForEach(DashboardCard.Kind.allCases, id: \.self) { kind in
+                        Label(kind.caption, systemImage: kind.symbol).tag(kind)
+                    }
+                }
+                WorkbenchChoice(ui("聚合"), selection: $card.aggregate, display: { Text(card.aggregateLabel) }) {
                     Text(ui("求和")).tag(DashboardCard.Aggregate.sum)
                     Text(ui("平均")).tag(DashboardCard.Aggregate.average)
                     Text(ui("计数")).tag(DashboardCard.Aggregate.count)
                     Text(ui("最小值")).tag(DashboardCard.Aggregate.minimum)
                     Text(ui("最大值")).tag(DashboardCard.Aggregate.maximum)
                 }
-                Picker(ui("数据源"), selection: $guided) {
-                    Text(ui("手写 SQL")).tag(false)
-                    Text(ui("选择表与字段")).tag(true)
-                }.pickerStyle(.segmented)
+                LabeledContent(ui("数据源")) {
+                WorkbenchSegments(ui("数据源"), selection: $guided, items: [false,true]) { $0 ? ui("选择表与字段") : ui("手写 SQL") }
+                    .frame(width: 255)
+                }
                 if guided {
-                    Picker(ui("表 / 视图"), selection: $table) {
+                    WorkbenchChoice(ui("表 / 视图"), selection: $table, display: { Text(table?.label ?? "—") }) {
                         ForEach(objects, id: \.self) { item in Text(item.label).tag(Optional(item)) }
                     }
-                    Picker(ui("分类列"), selection: $category) {
+                    WorkbenchChoice(ui("分类列"), selection: $category, display: { Text(category) }) {
                         ForEach(fields, id: \.self) { Text($0).tag($0) }
                     }
                     if card.aggregate != .count {
-                        Picker(ui("数值列"), selection: $metric) {
+                        WorkbenchChoice(ui("数值列"), selection: $metric, display: { Text(metric) }) {
                             ForEach(fields, id: \.self) { Text($0).tag($0) }
                         }
                     }
@@ -116,7 +114,7 @@ struct DashboardCardEditor: View {
                         result.categoryColumn = "chart_category"; result.valueColumn = "chart_value"
                     }
                     save(result); dismiss()
-                }.buttonStyle(.borderedProminent).disabled(guided ? source == nil : card.sql.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }.buttonStyle(WorkbenchButtonStyle(primary: true)).disabled(guided ? source == nil : card.sql.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }.padding(20).frame(width: 590, height: 570)
         .task(id: guided ? table : nil) {

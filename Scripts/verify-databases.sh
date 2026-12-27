@@ -23,6 +23,9 @@ struct LiveSQLEditorSnapshot: View {
     _ = NSApplication.shared
     let bounds = CGRect(x: 0, y: 0, width: width, height: height)
     let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+    if ProcessInfo.processInfo.environment["OPENNAVI_STYLE_CHECK"] == "1" {
+        window.appearance = NSAppearance(named: name.contains("dark") ? .darkAqua : .aqua)
+    }
     window.isReleasedWhenClosed = false
     defer { window.close() }
     let host = NSHostingView(rootView: view.frame(width: width, height: height).background(Color(nsColor: .windowBackgroundColor)))
@@ -337,6 +340,21 @@ func checkSynchronization(_ engine: String, source: DatabaseObject, target: Data
     demo.result = try sqlite.run(demo.sql)
     demo.status = AppLanguage.english ? "Query completed" : "查询完成"
     try capture(WorkbenchView(model: demo), width: 1240, height: 720, directory: directory, name: "workspace.png")
+    if ProcessInfo.processInfo.environment["OPENNAVI_STYLE_CHECK"] == "1" {
+        let screen = WorkbenchView(model: demo)
+        try capture(screen, width: 1050, height: 720, directory: directory, name: "style-grid.png")
+        demo.result = try sqlite.run(sales.sql)
+        demo.sql = sales.sql
+        demo.resultMode = .chart
+        try capture(screen, width: 1050, height: 720, directory: directory, name: "style-chart.png")
+        try capture(screen, width: 1050, height: 720, directory: directory, name: "style-dark.png")
+        demo.resultMode = .table
+        demo.result = QueryResult()
+        try capture(screen, width: 1050, height: 720, directory: directory, name: "style-empty.png")
+        demo.connectionKind = .postgres
+        demo.postgres.user = "demo"
+        try capture(screen.connectionManager.workbenchTheme(), width: 680, height: 610, directory: directory, name: "connections.png")
+    }
     let chart = WorkbenchState()
     let view = LiveResultsSnapshot(model: chart)
     chart.sqliteOpen = true
@@ -378,6 +396,17 @@ func checkSynchronization(_ engine: String, source: DatabaseObject, target: Data
         redis.runCLI()
         try capture(RedisWorkbenchView(snapshot: redis), width: 1020, height: 680, directory: directory, name: "redis.png")
     }
+    if ProcessInfo.processInfo.environment["OPENNAVI_STYLE_CHECK"] == "1" {
+        try await keyboardHost(view, width: 900, height: 420) { _, host in
+            guard let toggle: NSButton = descendant(in: host, matching: { $0.identifier?.rawValue == "results.mode.1" }), toggle.isEnabled else {
+                throw DatabaseError(message: "Missing chart segment")
+            }
+            toggle.performClick(nil)
+            try await waitForUI("chart mode") { chart.resultMode == .chart }
+            chart.resultMode = .table
+        }
+        print("PASS chart segment opens chart")
+    }
     let chooser = DashboardCardEditor(card: sales, objects: objects, mysql: false, run: { try sqlite.run($0) }, save: { _ in }, remove: {})
     try capture(chooser, width: 590, height: 570, directory: directory, name: "chart-config.png")
     var command = "PING"
@@ -403,11 +432,10 @@ func checkSynchronization(_ engine: String, source: DatabaseObject, target: Data
         chart.resultMode = .chart
         try capture(view, width: 712, height: 420, directory: directory, name: "20-chart-\(index).png")
         try await keyboardHost(view, width: 712, height: 420) { _, host in
-            guard let control: NSSegmentedControl = descendant(in: host, matching: {
-                $0.segmentCount >= 2 && $0.label(forSegment: 0) == ui("表格")
-            }), control.isEnabled else { throw DatabaseError(message: "未找到结果视图切换器") }
-            control.selectedSegment = 0
-            control.sendAction(control.action, to: control.target)
+            guard let control: NSButton = descendant(in: host, matching: {
+                $0.identifier?.rawValue == "results.mode.0" && $0.title == ui("表格")
+            }), control.isEnabled else { throw DatabaseError(message: "Missing table segment") }
+            control.performClick(nil)
             try await waitForUI("切换回表格") { chart.resultMode == .table }
         }
         precondition(chart.chartKind == .line && chart.result.rows == rows && chart.resultFilter == filter)
@@ -812,7 +840,7 @@ if let port = environment["WORKBENCH_TEST_PGPORT"] {
     precondition(matchesRows == filteredSecond.result.rows && browsing.resultPage == 1)
     browsing.resultFilter = "unsubmitted draft"
 
-    browsing.newQueryTab()
+    browsing.newBlankQueryTab()
     let otherTab = browsing.activeQueryTab
     _ = try await browsing.session.open(settings)
     browsing.updateConnectionLabel(settings.label)
@@ -1022,7 +1050,7 @@ if let port = environment["WORKBENCH_TEST_PGPORT"] {
     try await sortedTabs.toggleTableSort(sortColumn)
     try await sortedTabs.turnTablePage(sortable, backwards: false)
     let ascRows = sortedTabs.result.rows
-    sortedTabs.newQueryTab()
+    sortedTabs.newBlankQueryTab()
     let sortB = sortedTabs.activeQueryTab
     _ = try await sortedTabs.session.open(settings)
     sortedTabs.updateConnectionLabel(settings.label)
@@ -1141,7 +1169,7 @@ if let port = environment["WORKBENCH_TEST_PGPORT"] {
         try await waitForUI("filtered first page") { ui.appliedTableFilter == match && !ui.busy }
         try click("results.next", in: resultsView, width: 1050, height: 340)
         try await waitForUI("filtered second page") { ui.resultPage == 1 && !ui.busy }
-        ui.newQueryTab()
+        ui.newBlankQueryTab()
         let second = ui.activeQueryTab
         ui.objects = try await ui.session.open(settings)
         ui.updateConnectionLabel(settings.label)
@@ -1509,7 +1537,7 @@ if let port = environment["WORKBENCH_TEST_PGPORT"] {
             try click("query.result.2", in: batchView, width: 1050, height: 350)
             precondition(batches.result.columns == ["empty_a"] && batches.result.rows.isEmpty)
             try click("query.result.1", in: batchView, width: 1050, height: 350)
-            batches.newQueryTab()
+            batches.newBlankQueryTab()
             let batchTabB = batches.activeQueryTab
             _ = try await batches.session.open(settings)
             batches.updateConnectionLabel(settings.label)
@@ -1536,7 +1564,7 @@ if let port = environment["WORKBENCH_TEST_PGPORT"] {
         _ = try await commands.session.open(settings)
         commands.updateConnectionLabel(settings.label)
         let connectedTab = commands.activeQueryTab
-        commands.newQueryTab()
+        commands.newBlankQueryTab()
         let emptyTab = commands.activeQueryTab
         commands.selectQueryTab(connectedTab)
         commands.sql = "SELECT 42 AS shortcut_value"
@@ -1766,7 +1794,7 @@ if let port = environment["WORKBENCH_TEST_PGPORT"] {
 
     let profileTabA = profiles.activeQueryTab
     profiles.showPostgres = false
-    profiles.newQueryTab()
+    profiles.newBlankQueryTab()
     let profileTabB = profiles.activeQueryTab
     _ = try await profiles.session.open(settings)
     profiles.updateConnectionLabel(settings.label)
@@ -1891,7 +1919,7 @@ if let port = environment["WORKBENCH_TEST_PGPORT"] {
     workspace.result = try await workspace.session.run(workspace.sql)
     workspace.resultFilter = "2"
     workspace.resultPage = 1
-    workspace.newQueryTab()
+    workspace.newBlankQueryTab()
     let secondTab = workspace.activeQueryTab
     precondition(firstTab != secondTab && workspace.exportableResult == nil && workspace.resultFilter.isEmpty && workspace.resultPage == 0)
     precondition(workspace.connectionLabel == nil && workspace.objects.isEmpty)

@@ -31,6 +31,16 @@ actor Session {
         }
     }
 
+    // Reuse the live connection settings, never the editable connection form.
+    func openSibling(_ sibling: Session) async throws -> [DatabaseObject] {
+        switch batchSource {
+        case .sqlite(let url): return try await sibling.open(url, create: false)
+        case .postgres(let settings): return try await sibling.open(settings)
+        case .mysql(let settings): return try await sibling.open(settings)
+        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
+        }
+    }
+
     func open(_ url: URL, create: Bool) throws -> [DatabaseObject] {
         let database = try Database(url: url, create: create)
         let objects = try database.objects()

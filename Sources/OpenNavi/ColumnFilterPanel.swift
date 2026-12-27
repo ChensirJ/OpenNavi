@@ -8,7 +8,9 @@ struct ColumnFilterPanel: View {
     let cancel: () -> Void
     let apply: () -> Void
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(ui("按列筛选"), systemImage: "line.3.horizontal.decrease.circle").font(.headline)
             ScrollView {
@@ -51,7 +53,7 @@ private struct FilterGroupEditor: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Label(depth == 1 ? ui("组合") : ui("条件组"), systemImage: "rectangle.3.group")
-                Picker(ui("组合方式"), selection: $group.match) {
+                WorkbenchChoice(ui("组合方式"), selection: $group.match, showTitle: false, display: { Text(ui(group.match.rawValue)) }) {
                     ForEach(Postgres.ColumnFilter.Match.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }
                 }.labelsHidden().fixedSize()
                 Spacer()
@@ -69,14 +71,14 @@ private struct FilterGroupEditor: View {
             }
             ForEach($group.conditions) { $condition in
                 HStack {
-                    Picker(ui("列"), selection: $condition.column) {
+                    WorkbenchChoice(ui("列"), selection: $condition.column, showTitle: false, display: { Text(condition.column) }) {
                         ForEach(columns, id: \.self) { Text($0).tag($0) }
                     }.labelsHidden().frame(width: 145)
-                    Picker(ui("比较方式"), selection: $condition.comparison) {
+                    WorkbenchChoice(ui("比较方式"), selection: $condition.comparison, showTitle: false, display: { Text(ui(condition.comparison.rawValue)) }) {
                         ForEach(Postgres.ColumnFilter.Condition.Comparison.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }
-                    }.labelsHidden().frame(width: 110)
+                    }.labelsHidden().frame(width: AppLanguage.english ? 138 : 110)
                     if condition.comparison.needsValue {
-                        TextField(ui("值"), text: $condition.value)
+                        TextField(ui("值"), text: $condition.value).textFieldStyle(.roundedBorder)
                     } else {
                         Text(ui("无需输入值")).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                     }

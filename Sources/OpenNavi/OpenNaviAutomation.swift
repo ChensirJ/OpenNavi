@@ -60,7 +60,7 @@ import Foundation
         if request.action == "open_fixture" {
             guard model.gridEdit == nil else { throw DatabaseError(message: (AppLanguage.english ? "Save or discard drafts first." : "请先保存或取消草稿。")) }
             if model.connectionLabel != nil, !(await model.session.matchesAutomationConnection(settings)) {
-                model.newQueryTab()
+                model.newBlankQueryTab()
             }
             model.busy = true
             defer { model.busy = false }

@@ -32,7 +32,9 @@ struct StructureReviewView: View {
     @ObservedObject var model: StructureReviewState
     @Environment(\.dismiss) private var dismiss
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(ui("结构比较")).font(.title2)
             HStack(alignment: .top, spacing: 18) {
@@ -97,11 +99,11 @@ struct StructureReviewView: View {
                         NSPasteboard.general.setString(model.script, forType: .string)
                         model.status = ui("已复制 SQL")
                     }
-                    Button(ui("导出 SQL…")) { export() }.buttonStyle(.borderedProminent)
+                    Button(ui("导出 SQL…")) { export() }.buttonStyle(WorkbenchButtonStyle(primary: true))
                 } else if !model.changes.isEmpty {
                     Text((AppLanguage.english ? "\(model.changes.count) differences · \(model.selection.count) selected" : "\(model.changes.count) 项差异 · 已选 \(model.selection.count) 项"))
                         .font(.caption).foregroundStyle(.secondary)
-                    Button(ui("预览所选 DDL")) { model.showingDDL = true }.buttonStyle(.borderedProminent)
+                    Button(ui("预览所选 DDL")) { model.showingDDL = true }.buttonStyle(WorkbenchButtonStyle(primary: true))
                         .disabled(model.selection.isEmpty || !model.missingTables.isEmpty)
                 }
             }

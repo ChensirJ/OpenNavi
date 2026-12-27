@@ -263,7 +263,9 @@ struct DataTransferView: View {
         _vm = StateObject(wrappedValue: DataTransferViewModel(tables: tables))
     }
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Label(ui("跨库数据传输"), systemImage: "arrow.triangle.2.circlepath.doc.on.clipboard").font(.title3.weight(.semibold))
@@ -271,7 +273,7 @@ struct DataTransferView: View {
                 Spacer()
                 Button(ui("关闭")) { dismiss() }
             }
-            .padding(16).background(.bar)
+            .padding(16).background(WorkbenchPalette.canvas)
             Divider()
 
             HSplitView {
@@ -298,11 +300,8 @@ struct DataTransferView: View {
                 // Right: Target config & report
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        Picker(ui("目标引擎"), selection: $vm.targetKind) {
-                            ForEach(DataTransferTargetKind.allCases) { kind in
-                                Text(ui(kind.rawValue)).tag(kind)
-                            }
-                        }.pickerStyle(.segmented)
+                        WorkbenchSegments(ui("目标引擎"), selection: $vm.targetKind, items: DataTransferTargetKind.allCases) { ui($0.rawValue) }
+                            .frame(width: 320)
 
                         GroupBox(ui("目标连接配置")) {
                             VStack(alignment: .leading, spacing: 10) {
@@ -321,7 +320,7 @@ struct DataTransferView: View {
                                         TextField(ui("目标 Schema"), text: $vm.targetSchema)
                                         TextField(ui("用户名"), text: $vm.postgresTarget.user)
                                         SecureField(ui("密码"), text: $vm.postgresTarget.password)
-                                        Picker("TLS", selection: $vm.postgresTarget.sslMode) {
+                                        WorkbenchChoice("TLS", selection: $vm.postgresTarget.sslMode, display: { Text(vm.postgresTarget.sslMode == "verify-full" ? ui("验证证书和主机名") : vm.postgresTarget.sslMode == "verify-ca" ? ui("验证证书") : ui("不加密（仅限本地）")) }) {
                                             Text(ui("验证证书和主机名")).tag("verify-full")
                                             Text(ui("验证证书")).tag("verify-ca")
                                             Text(ui("不加密（仅限本地）")).tag("disable")
@@ -378,10 +377,10 @@ struct DataTransferView: View {
                 if vm.running { ProgressView().controlSize(.small) }
                 Button(ui("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(ui("开始传输"), systemImage: "paperplane.fill") { startTransfer() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(WorkbenchButtonStyle(primary: true))
                     .disabled(vm.running || vm.selectedTables.isEmpty)
             }
-            .padding(16).background(.bar)
+            .padding(16).background(WorkbenchPalette.canvas)
         }
         .frame(width: 920, height: 640)
     }

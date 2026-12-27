@@ -26,3 +26,35 @@ final class UIFixTests: XCTestCase {
         XCTAssertEqual(try db.run("SELECT v FROM t ORDER BY id").rows, [["new"],["default"],[nil],["hello'世界"]])
     }
 }
+
+extension UIFixTests {
+    @MainActor func testNewQueryUsesActiveDatabase() async throws {
+        let key = UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(key + ".sqlite")
+        defer {
+            defaults.removePersistentDomain(forName: key)
+            try? FileManager.default.removeItem(at: file)
+        }
+        let model = WorkbenchState(profileDefaults: defaults)
+        await model.newQueryTab()
+        XCTAssertNil(model.connectionLabel)
+        model.connectionKind = .sqlite
+        await model.connectSQLiteFile(file, create: true, direct: true)
+        let original = model.session
+        let tab = model.activeQueryTab
+        model.sql = "SELECT 42;"
+        _ = try await original.run("CREATE TABLE sample(id INTEGER)")
+        await model.newQueryTab()
+        XCTAssertNotEqual(tab, model.activeQueryTab)
+        XCTAssertFalse(original === model.session)
+        XCTAssertEqual(model.connectionLabel, file.lastPathComponent)
+        XCTAssertFalse(model.objects.isEmpty)
+        _ = try await model.session.run("SELECT * FROM sample")
+        await model.closeQueryTab(model.activeQueryTab)
+        XCTAssertTrue(original === model.session)
+        XCTAssertEqual(model.sql, "SELECT 42;")
+        _ = try await original.run("SELECT * FROM sample")
+        await original.disconnect()
+    }
+}

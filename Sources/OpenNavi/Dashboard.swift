@@ -142,7 +142,9 @@ struct DashboardView: View {
     let mysql: Bool
     let run: @MainActor (String) async throws -> QueryResult
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Label(ui("BI 仪表板"), systemImage: "rectangle.3.group.fill").font(.title2.bold())
@@ -150,7 +152,7 @@ struct DashboardView: View {
                 if let selected = model.selected { Text(selected.name).foregroundStyle(.secondary) }
                 Button(ui("新增仪表板"), systemImage: "plus") { model.add() }
                 Button(ui("关闭")) { dismiss() }
-            }.padding(16).background(.bar)
+            }.padding(16).background(WorkbenchPalette.canvas)
             Divider()
             if model.dashboards.isEmpty {
                 ContentUnavailableView(ui("创建第一个仪表板"), systemImage: "rectangle.3.group",
@@ -222,7 +224,7 @@ struct DashboardView: View {
         let result = model.results[card.id]
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label(card.title, systemImage: icon(card.kind)).font(.headline)
+                Label(card.title, systemImage: card.kind.symbol).font(.headline)
                 Spacer()
                 Menu {
                     Button(ui("复制图表"), systemImage: "doc.on.doc") { model.arrange(card, offset: 0) }
@@ -240,26 +242,33 @@ struct DashboardView: View {
                     Text((AppLanguage.english ? "\(points.count) categories · Highest: \(peak.category)  \(peak.value.formatted())" : "共 \(points.count) 类 · 最高：\(peak.category)  \(peak.value.formatted())"))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                Chart(points) { point in
-                    switch card.kind {
-                    case .bar: BarMark(x: .value(ui("分类"), point.category), y: .value(ui("值"), point.value)).foregroundStyle(.blue.gradient)
-                    case .line: LineMark(x: .value(ui("分类"), point.category), y: .value(ui("值"), point.value)).foregroundStyle(.blue)
-                    case .area: AreaMark(x: .value(ui("分类"), point.category), y: .value(ui("值"), point.value)).foregroundStyle(.blue.opacity(0.25)); LineMark(x: .value(ui("分类"), point.category), y: .value(ui("值"), point.value)).foregroundStyle(.blue)
-                    case .scatter: PointMark(x: .value(ui("分类"), point.category), y: .value(ui("值"), point.value))
-                    case .horizontal: BarMark(x: .value(ui("值"), point.value), y: .value(ui("分类"), point.category))
-                    case .pie, .donut: SectorMark(angle: .value(ui("值"), point.value), innerRadius: .ratio(card.kind == .pie ? 0 : 0.55)).foregroundStyle(by: .value(ui("分类"), point.category))
-                    }
-                }.chartLegend((card.kind == .donut || card.kind == .pie) ? .visible : .hidden).frame(height: 230)
+                WorkbenchPlot(data: points.enumerated().map { index, point in
+                    ChartPoint(id: index, category: point.category, value: point.value)
+                }, chartKind: card.kind.chart)
+                .frame(height: 230)
             } else { ContentUnavailableView(ui("暂无图表数据"), systemImage: "chart.bar.xaxis").frame(height: 230) }
             Text("\(card.aggregateLabel) · \(card.filter.isEmpty ? ui("无筛选") : card.filter)")
                 .font(.caption).foregroundStyle(.secondary)
-        }.padding(14).background(.background, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(.quaternary))
+        }.padding(14).background(WorkbenchPalette.canvas, in: RoundedRectangle(cornerRadius: WorkbenchPalette.radius))
+            .overlay(RoundedRectangle(cornerRadius: WorkbenchPalette.radius).stroke(.quaternary))
     }
 
-    private func icon(_ kind: DashboardCard.Kind) -> String {
-        switch kind { case .bar: return "chart.bar.fill"; case .line: return "chart.xyaxis.line"; case .area: return "waveform.path.ecg.rectangle"; case .scatter: return "circle.grid.3x3.fill"; case .horizontal: return "chart.bar.xaxis"; case .pie, .donut: return "chart.pie.fill" }
-    }
     private func refresh(_ card: DashboardCard) { Task { @MainActor in do { model.message = ""; model.results[card.id] = try await run(card.sql) } catch { model.message = error.localizedDescription } } }
     private func refresh(_ dashboard: Dashboard) { dashboard.cards.forEach(refresh) }
+}
+
+extension DashboardCard.Kind {
+    var chart: ResultChartView.ChartKind {
+        switch self {
+        case .bar: return .bar
+        case .line: return .line
+        case .area: return .area
+        case .donut: return .ring
+        case .pie: return .pie
+        case .scatter: return .scatter
+        case .horizontal: return .horizontal
+        }
+    }
+    var caption: String { ui(chart.rawValue) }
+    var symbol: String { chart.symbol }
 }

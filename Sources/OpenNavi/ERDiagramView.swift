@@ -224,7 +224,9 @@ struct ERDiagramView: View {
         return CGSize(width: max(1000, maxX), height: max(680, maxY))
     }
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(spacing: 0) {
             toolbar
             Divider()
@@ -278,7 +280,7 @@ struct ERDiagramView: View {
             Button(ui("关闭")) { dismiss() }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(.bar)
+        .background(WorkbenchPalette.canvas)
     }
 
     private var diagramCanvas: some View {

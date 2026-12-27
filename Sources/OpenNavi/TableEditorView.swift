@@ -47,7 +47,9 @@ struct TableEditorView: View {
     @ObservedObject var model: TableEditorState
     let save: @MainActor ([Int: RowChange]) async throws -> Void
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label(model.snapshot.object.label, systemImage: "tablecells").font(.title2.bold())
@@ -76,7 +78,7 @@ struct TableEditorView: View {
                 } else {
                     Button(ui("保存"), systemImage: "checkmark") {
                         if model.changes.values.contains(.delete) { model.preview = true } else { commit() }
-                    }.buttonStyle(.borderedProminent).keyboardShortcut("s").disabled(model.pending == 0 || model.saving)
+                    }.buttonStyle(WorkbenchButtonStyle(primary: true)).keyboardShortcut("s").disabled(model.pending == 0 || model.saving)
                     Button(ui("预览变更…")) { model.error = nil; model.preview = true }.disabled(model.pending == 0)
                 }
             }

@@ -72,7 +72,9 @@ struct BatchJobsView: View {
     let authorize: @MainActor (BatchJob) async throws -> Void
     let run: @MainActor (UUID) async throws -> BatchRun
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
@@ -81,9 +83,8 @@ struct BatchJobsView: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1).textSelection(.enabled)
                 }
                 Spacer()
-                Picker(ui("视图"), selection: $model.panel) {
-                    ForEach(BatchJobsState.Panel.allCases, id: \.self) { panel in Text(ui(panel.rawValue)).tag(panel) }
-                }.pickerStyle(.segmented).frame(width: 325)
+                WorkbenchSegments(ui("视图"), selection: $model.panel, items: BatchJobsState.Panel.allCases) { ui($0.rawValue) }
+                    .frame(width: 325)
             }
             switch model.panel {
             case .jobs: configuration
@@ -101,7 +102,7 @@ struct BatchJobsView: View {
                     Button(ui("放弃修改")) { model.revert() }.disabled(!model.dirty || model.busy)
                     Button(ui("保存")) { model.save() }.disabled(!model.dirty || model.busy)
                     Button(ui("运行已保存作业…"), systemImage: "play.fill") { model.confirmRun = true }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(WorkbenchButtonStyle(primary: true))
                         .disabled(model.busy || model.dirty || !canRun(draft))
                 }
             }
@@ -236,7 +237,7 @@ struct BatchJobsView: View {
             Form {
                 Toggle(ui("启用后台计划"), isOn: schedule.enabled)
                 DatePicker(ui("首次触发"), selection: schedule.firstFire, displayedComponents: [.date, .hourAndMinute])
-                Picker(ui("重复"), selection: schedule.repeatMinutes) {
+                WorkbenchChoice(ui("重复"), selection: schedule.repeatMinutes, display: { Text(ui([0:"一次",1:"每分钟",5:"每 5 分钟",15:"每 15 分钟",60:"每小时",1440:"每 24 小时",10080:"每 7 天"][schedule.repeatMinutes.wrappedValue] ?? "—")) }) {
                     Text(ui("一次")).tag(0)
                     Text(ui("每分钟")).tag(1)
                     Text(ui("每 5 分钟")).tag(5)
@@ -265,7 +266,7 @@ struct BatchJobsView: View {
             HStack {
                 Spacer()
                 Button(ui("保存计划")) { saveSchedule(schedule.wrappedValue) }
-                    .buttonStyle(.borderedProminent).disabled(model.busy)
+                    .buttonStyle(WorkbenchButtonStyle(primary: true)).disabled(model.busy)
             }
         }.padding(14)
     }

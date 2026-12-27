@@ -36,7 +36,9 @@ struct ResultChartView: View {
         }
     }
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         let options = numeric
         let x = result.columns.indices.contains(category) ? category : 0
         let y = options.contains(metric) ? metric : options.first(where: { $0 != x }) ?? options.first ?? -1
@@ -49,34 +51,44 @@ struct ResultChartView: View {
                 ContentUnavailableView(ui("没有可绘制的数值列"), systemImage: "chart.bar.xaxis", description: Text(ui("结果至少需要两列，并且包含数字列。")))
             } else {
                 HStack {
-                    Picker(ui("分类"), selection: Binding(get: { x }, set: { category = $0 })) {
+                    WorkbenchChoice(ui("分类"), selection: Binding(get: { x }, set: { category = $0 }), display: { Text(result.columns[x]) }) {
                         ForEach(result.columns.indices, id: \.self) { i in Text(result.columns[i]).tag(i) }
                     }
-                    Picker(ui("数值"), selection: Binding(get: { y }, set: { metric = $0 })) {
+                    WorkbenchChoice(ui("数值"), selection: Binding(get: { y }, set: { metric = $0 }), display: { Text(y >= 0 ? result.columns[y] : "—") }) {
                         ForEach(options, id: \.self) { i in Text(result.columns[i]).tag(i) }
                     }
-                    Picker(ui("图表类型"), selection: $chartKind) {
+                    WorkbenchChoice(ui("图表类型"), selection: $chartKind, showTitle: false, display: { Label(ui(chartKind.rawValue), systemImage: chartKind.symbol) }) {
                         ForEach(ChartKind.allCases, id: \.self) { Label(ui($0.rawValue), systemImage: $0.symbol).tag($0) }
                     }.labelsHidden().frame(width: 120)
-                }.pickerStyle(.menu)
+                }.frame(maxWidth: 480).frame(maxWidth: .infinity, alignment: .leading)
                 if (chartKind == .pie || chartKind == .ring) && (data.contains { $0.value < 0 } || !data.contains { $0.value > 0 }) {
                     Text(ui("占比图需要非负数值，且合计大于零。"))
-                } else { plot(data) }
+                } else { WorkbenchPlot(data: data, chartKind: chartKind) }
                 if result.rows.count > 100 { Text(ui("图表仅使用前 100 行")).font(.caption).foregroundStyle(.secondary) }
             }
         }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func plot(_ data: [ChartPoint]) -> some View {
+}
+
+struct WorkbenchPlot: View {
+    let data: [ChartPoint]
+    let chartKind: ResultChartView.ChartKind
+
+    var body: some View {
         Chart(data) { point in
             let x = PlottableValue.value(ui("分类"), point.category)
             let y = PlottableValue.value(ui("数值"), point.value)
             switch chartKind {
-            case .bar: BarMark(x: x, y: y).foregroundStyle(.blue.gradient)
-            case .horizontal: BarMark(x: y, y: x)
-            case .line: LineMark(x: x, y: y); PointMark(x: x, y: y)
-            case .area: AreaMark(x: x, y: y).foregroundStyle(.blue.gradient)
-            case .scatter: PointMark(x: x, y: y)
+            case .bar: BarMark(x: x, y: y).foregroundStyle(Color.blue)
+            case .horizontal: BarMark(x: y, y: x).foregroundStyle(Color.blue)
+            case .line:
+                LineMark(x: x, y: y).foregroundStyle(Color.blue)
+                PointMark(x: x, y: y).foregroundStyle(Color.blue)
+            case .area:
+                AreaMark(x: x, y: y).foregroundStyle(Color.blue.opacity(0.22))
+                LineMark(x: x, y: y).foregroundStyle(Color.blue)
+            case .scatter: PointMark(x: x, y: y).foregroundStyle(Color.blue)
             case .pie, .ring:
                 SectorMark(angle: y, innerRadius: .ratio(chartKind == .ring ? 0.58 : 0))
                     .foregroundStyle(by: x)

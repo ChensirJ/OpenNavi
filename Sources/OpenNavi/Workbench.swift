@@ -220,6 +220,13 @@ final class WorkbenchState: ObservableObject {
     enum TableTab { case data, structure }
 
     enum ProfileGroupFilter: Hashable {
+        var title: String {
+            switch self {
+            case .all: return ui("全部连接")
+            case .ungrouped: return ui("未分组")
+            case .named(let name): return name
+            }
+        }
         case all
         case ungrouped
         case named(String)
@@ -601,10 +608,34 @@ final class WorkbenchState: ObservableObject {
         }
     }
 
-    func newQueryTab() {
+    @MainActor func newQueryTab() async {
+        guard !busy, tabToClose == nil, columnFilterDraft == nil, gridEdit == nil else { return }
+        guard let label = connectionLabel else { newBlankQueryTab(); return }
+        busy = true
+        let sibling = Session()
+        do {
+            let catalog = try await session.openSibling(sibling)
+            let words = await sibling.completionWords(for: catalog)
+            let extras = await sibling.extraObjects()
+            busy = false
+            appendQueryTab(TabConnection(session: sibling, label: label, objects: catalog,
+                selectedTable: nil, sqlite: sqliteOpen, engine: activeEngine,
+                color: connectionColor, destination: batchDestination, postgres: postgres,
+                mysql: mysql, feedback: StatusFeedback(message: label), tableTab: .data,
+                completionWords: words, extraObjects: extras))
+        } catch {
+            busy = false
+            failure = error.localizedDescription
+        }
+    }
+
+    func newBlankQueryTab() { appendQueryTab(nil) }
+
+    private func appendQueryTab(_ connection: TabConnection?) {
         guard !busy, tabToClose == nil, columnFilterDraft == nil, gridEdit == nil else { return }
         let name = ui("查询") + " \(nextQueryNumber)"
         nextQueryNumber += 1
+        inactiveConnections[name] = connection
         queryTabs.append(name)
         selectQueryTab(name)
     }
@@ -643,7 +674,7 @@ final class WorkbenchState: ObservableObject {
         guard !busy, gridEdit == nil, let index = queryTabs.firstIndex(of: tab) else { return }
         if tab == activeQueryTab {
             if queryTabs.count == 1 {
-                newQueryTab()
+                newBlankQueryTab()
             } else {
                 selectQueryTab(queryTabs[index == queryTabs.count - 1 ? index - 1 : index + 1])
             }
@@ -1127,7 +1158,7 @@ struct WorkbenchView: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(WorkbenchPalette.canvas)
     }
 
     var commandContext: WorkbenchCommandContext {
@@ -1158,7 +1189,7 @@ struct WorkbenchView: View {
             results.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             statusBar
-        }.background(Color(nsColor: .windowBackgroundColor))
+        }.workbenchTheme()
             .disabled(model.tabToClose != nil || model.columnFilterDraft != nil)
             .accessibilityHidden(model.tabToClose != nil || model.columnFilterDraft != nil)
             .overlay { closeTabConfirmation }
@@ -1166,7 +1197,9 @@ struct WorkbenchView: View {
     }
     #endif
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(spacing: 0) {
             toolbarActions
             Divider()
@@ -1177,11 +1210,11 @@ struct WorkbenchView: View {
                     .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .sheet(isPresented: $model.showPostgres) { connectionManager }
-        .sheet(isPresented: $model.showBackup) { backupCenter }
-        .sheet(isPresented: $model.showComparePostgres) { postgresCompareForm }
-        .sheet(isPresented: $model.showCompareMySQL) { mysqlCompareForm }
+        .background(WorkbenchPalette.canvas)
+        .sheet(isPresented: $model.showPostgres) { connectionManager.workbenchTheme() }
+        .sheet(isPresented: $model.showBackup) { backupCenter.workbenchTheme() }
+        .sheet(isPresented: $model.showComparePostgres) { postgresCompareForm.workbenchTheme() }
+        .sheet(isPresented: $model.showCompareMySQL) { mysqlCompareForm.workbenchTheme() }
         .sheet(isPresented: $model.showDataTransfer) {
             DataTransferView(
                 sourceLabel: model.connectionLabel ?? ui("数据库"),
@@ -1369,15 +1402,14 @@ struct WorkbenchView: View {
             .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 8)
 
             HStack(spacing: 6) {
-                Picker(ui("对象类型"), selection: $model.objectFilter) {
+                WorkbenchChoice(ui("对象类型"), selection: $model.objectFilter, showTitle: false, display: { Text(ui(model.objectFilter.rawValue)) }) {
                     ForEach(WorkbenchState.ObjectCategoryFilter.allCases, id: \.self) { kind in
                         Text(ui(kind.rawValue)).tag(kind)
                     }
                 }
                 .labelsHidden()
-                .pickerStyle(.menu)
                 .controlSize(.small)
-                .frame(maxWidth: 112, alignment: .leading)
+                .frame(maxWidth: AppLanguage.english ? 138 : 112, alignment: .leading)
                 Spacer(minLength: 4)
                 Text("\(model.objectFilter == .tablesAndViews ? filteredObjects.count : filteredExtraObjects.count)")
                     .font(.caption2.monospacedDigit())
@@ -1413,7 +1445,7 @@ struct WorkbenchView: View {
                 extraObjectList
             }
         }
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+        .background(Color.primary.opacity(0.028))
     }
 
     private var detailPane: some View {
@@ -1433,7 +1465,7 @@ struct WorkbenchView: View {
                         Divider()
                         results.frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .background(Color(nsColor: .windowBackgroundColor))
+                    .background(WorkbenchPalette.canvas)
                     .frame(minHeight: 165)
                     .clipped()
                 }
@@ -1484,7 +1516,7 @@ struct WorkbenchView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(32)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(WorkbenchPalette.canvas)
     }
 
     var editorPane: some View {
@@ -1505,7 +1537,7 @@ struct WorkbenchView: View {
             .font(.caption).foregroundStyle(model.sqlFeedback.error ? Color.red : Color.secondary)
             .lineLimit(1).help(model.sqlFeedback.message)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Self.contentInset).padding(.vertical, 3)
-            .background(Color(nsColor: .controlBackgroundColor))
+            .background(WorkbenchPalette.canvas)
             .task(id: request) { await validateEditorSQL(request) }
     }
 
@@ -1678,7 +1710,7 @@ struct WorkbenchView: View {
         }
         .font(.caption).foregroundStyle(.secondary)
         .padding(.horizontal, Self.contentInset).frame(height: 29)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(WorkbenchPalette.canvas)
     }
 
     private var connectionStatus: some View {
@@ -1717,12 +1749,12 @@ struct WorkbenchView: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 4) {
                     ForEach(model.queryTabs, id: \.self) { queryTab($0) }
-                    Button(ui("新建查询"), systemImage: "plus") { model.newQueryTab() }
+                    Button(ui("新建查询"), systemImage: "plus") { Task { await model.newQueryTab() } }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
                         .foregroundStyle(.secondary)
                         .frame(width: 24, height: 24)
-                        .help(ui("新建独立查询标签页"))
+                        .help(AppLanguage.english ? "New query in current database" : "在当前数据库中新建查询")
                         .disabled(model.busy)
                 }
             }.scrollIndicators(.hidden)
@@ -1740,7 +1772,7 @@ struct WorkbenchView: View {
         }
         .padding(.horizontal, Self.contentInset)
         .frame(height: 36)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(WorkbenchPalette.canvas)
         .disabled(model.gridEdit != nil)
     }
 
@@ -1817,7 +1849,7 @@ struct WorkbenchView: View {
                     Label(schema, systemImage: "folder.fill")
                 }
             }
-        }.listStyle(.sidebar)
+        }.listStyle(.sidebar).scrollContentBackground(.hidden)
     }
 
     private var filteredObjects: [DatabaseObject] {
@@ -1868,11 +1900,11 @@ struct WorkbenchView: View {
                     NSPasteboard.general.setString(obj.label, forType: .string)
                 }
             }
-        }.listStyle(.sidebar)
+        }.listStyle(.sidebar).scrollContentBackground(.hidden)
     }
 
     private var editorBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             Label("SQL", systemImage: "chevron.left.forwardslash.chevron.right")
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(.secondary)
@@ -1897,14 +1929,14 @@ struct WorkbenchView: View {
             .fixedSize()
             .disabled(model.busy)
             Button(model.selection.length > 0 ? ui("运行选区") : ui("运行 SQL"), systemImage: "play.fill") { commandContext.perform(.run) }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(WorkbenchButtonStyle(primary: true))
                 .controlSize(.small)
                 .help(ui("⌘↩︎ 运行 SQL"))
                 .disabled(!model.canPerform(.run))
         }
         .padding(.horizontal, Self.contentInset)
-        .frame(height: 38)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .frame(height: 40)
+        .background(WorkbenchPalette.canvas)
     }
 
     private var resultBar: some View {
@@ -1987,13 +2019,8 @@ struct WorkbenchView: View {
                 }
             }
             }
-            Picker(ui("结果视图"), selection: $model.resultMode) {
-                Label(ui("表格"), systemImage: "tablecells").tag(WorkbenchState.ResultMode.table)
-                Label(ui("图表"), systemImage: "chart.bar.xaxis").tag(WorkbenchState.ResultMode.chart)
-                if model.canShowRecordForm {
-                    Label(ui("单行表单"), systemImage: "list.bullet.rectangle").tag(WorkbenchState.ResultMode.record)
-                }
-            }.labelsHidden().pickerStyle(.segmented).frame(width: model.canShowRecordForm ? (AppLanguage.english ? 214 : 177) : 118)
+            WorkbenchSegments(ui("结果视图"), selection: $model.resultMode, items: model.canShowRecordForm ? [.table, .chart, .record] : [.table, .chart], id: "results.mode") { ui($0.rawValue) }
+                .frame(width: model.canShowRecordForm ? (AppLanguage.english ? 202 : 182) : 112)
                 .disabled((model.result.columns.isEmpty && model.resultMode == .table) || model.gridEdit != nil || model.busy)
             if let table = model.selectedTable, !table.isView, model.resultMode == .table {
                 if model.tableTab == .structure {
@@ -2021,7 +2048,7 @@ struct WorkbenchView: View {
         }
         }
         .frame(height: 44)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(WorkbenchPalette.canvas)
     }
 
     private var schemaNames: [String] { Set(filteredObjects.compactMap(\.schema)).sorted() }
@@ -2053,12 +2080,8 @@ struct WorkbenchView: View {
     var connectionManager: some View {
         VStack(alignment: .leading, spacing: 16) {
             Label(ui("连接管理"), systemImage: "person.2.badge.gearshape").font(.title2.weight(.semibold))
-            Picker(ui("数据库类型"), selection: $model.connectionKind) {
-                Label("PostgreSQL", systemImage: "server.rack").tag(WorkbenchState.ConnectionKind.postgres)
-                Label("MySQL", systemImage: "cylinder.split.1x2").tag(WorkbenchState.ConnectionKind.mysql)
-                Label("SQLite", systemImage: "cylinder").tag(WorkbenchState.ConnectionKind.sqlite)
-                Label("Redis", systemImage: "bolt.horizontal.circle").tag(WorkbenchState.ConnectionKind.redis)
-            }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: .infinity).disabled(model.busy || model.testingPostgres)
+            WorkbenchSegments(ui("数据库类型"), selection: $model.connectionKind, items: WorkbenchState.ConnectionKind.allCases) { $0.rawValue }
+                .frame(width: 390).disabled(model.busy || model.testingPostgres)
                 .onChange(of: model.connectionKind) { _, _ in model.postgresTestMessage = nil }
             switch model.connectionKind {
             case .postgres: postgresForm
@@ -2137,7 +2160,7 @@ struct WorkbenchView: View {
             }
             Form {
                 TextField(ui("配置名称"), text: Binding(get: { model.redis.profileName ?? "" }, set: { model.redis.profileName = $0 }), prompt: Text(ui("留空则显示连接地址")))
-                Picker(ui("连接颜色"), selection: $model.redis.profileColor) {
+                WorkbenchChoice(ui("连接颜色"), selection: $model.redis.profileColor, display: { HStack { if let color = model.redis.profileColor { Image(systemName: "circle.fill").foregroundStyle(color.swiftUIColor) }; Text(model.redis.profileColor?.title ?? ui("无")) } }) {
                     Text(ui("无")).tag(ConnectionColor?.none)
                     ForEach(ConnectionColor.allCases, id: \.self) { color in
                         Label(color.title, systemImage: "circle.fill").foregroundStyle(color.swiftUIColor).tag(ConnectionColor?.some(color))
@@ -2146,7 +2169,7 @@ struct WorkbenchView: View {
                 TextField(ui("主机"), text: $model.redis.host)
                 TextField(ui("端口"), text: $model.redis.port)
                 SecureField(ui("密码（可选）"), text: $model.redis.password)
-                Picker(ui("数据库编号"), selection: $model.redis.database) {
+                WorkbenchChoice(ui("数据库编号"), selection: $model.redis.database, display: { Text("DB \(model.redis.database)") }) {
                     ForEach(0..<16, id: \.self) { db in Text("DB \(db)").tag(db) }
                 }
                 SSHTunnelFields(tunnel: Binding(get: { model.redis.sshTunnel ?? SSHTunnelSettings() }, set: { model.redis.sshTunnel = $0.enabled ? $0 : nil }))
@@ -2165,7 +2188,7 @@ struct WorkbenchView: View {
                     model.redisAutoConnect = true
                     model.showPostgres = false
                     model.showRedis = true
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(WorkbenchButtonStyle(primary: true))
             }
         }.disabled(model.busy || model.testingPostgres)
     }
@@ -2226,7 +2249,7 @@ struct WorkbenchView: View {
             }
             Form {
                 TextField(ui("配置名称"), text: Binding(get: { model.mysql.profileName ?? "" }, set: { model.mysql.profileName = $0 }), prompt: Text(ui("留空则显示连接地址")))
-                Picker(ui("连接颜色"), selection: $model.mysql.profileColor) {
+                WorkbenchChoice(ui("连接颜色"), selection: $model.mysql.profileColor, display: { HStack { if let color = model.mysql.profileColor { Image(systemName: "circle.fill").foregroundStyle(color.swiftUIColor) }; Text(model.mysql.profileColor?.title ?? ui("无")) } }) {
                     Text(ui("无")).tag(ConnectionColor?.none)
                     ForEach(ConnectionColor.allCases, id: \.self) { color in
                         Label(color.title, systemImage: "circle.fill").foregroundStyle(color.swiftUIColor).tag(ConnectionColor?.some(color))
@@ -2269,7 +2292,7 @@ struct WorkbenchView: View {
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 if !model.postgresProfiles.isEmpty {
-                    Picker(ui("分组"), selection: $model.profileGroupFilter) {
+                    WorkbenchChoice(ui("分组"), selection: $model.profileGroupFilter, showTitle: false, display: { Text(model.profileGroupFilter.title) }) {
                         Label(ui("全部连接"), systemImage: "tray.full").tag(WorkbenchState.ProfileGroupFilter.all)
                         Label(ui("未分组"), systemImage: "tray").tag(WorkbenchState.ProfileGroupFilter.ungrouped)
                         ForEach(model.postgresProfileGroups, id: \.self) { group in
@@ -2319,7 +2342,7 @@ struct WorkbenchView: View {
                 }
                 PostgresConnectionFields(settings: $model.postgres)
                 SSHTunnelFields(tunnel: Binding(get: { model.postgres.sshTunnel ?? SSHTunnelSettings() }, set: { model.postgres.sshTunnel = $0.enabled ? $0 : nil }))
-                Picker(ui("连接颜色"), selection: $model.postgres.profileColor) {
+                WorkbenchChoice(ui("连接颜色"), selection: $model.postgres.profileColor, display: { HStack { if let color = model.postgres.profileColor { Image(systemName: "circle.fill").foregroundStyle(color.swiftUIColor) }; Text(model.postgres.profileColor?.title ?? ui("无")) } }) {
                     Text(ui("无")).tag(ConnectionColor?.none)
                     ForEach(ConnectionColor.allCases, id: \.self) { color in
                         Label(color.title, systemImage: "circle.fill").foregroundStyle(color.swiftUIColor).tag(ConnectionColor?.some(color))
@@ -2630,7 +2653,7 @@ struct WorkbenchView: View {
                             }
                         } header: {
                             resultHeader(result.columns, widths: widths).fontWeight(.semibold)
-                                .background(Color(nsColor: .windowBackgroundColor))
+                                .background(WorkbenchPalette.canvas)
                         }
                     }
                 }
@@ -3183,7 +3206,7 @@ private struct PostgresConnectionFields: View {
         TextField(ui("数据库"), text: $settings.database)
         TextField(ui("用户名"), text: $settings.user)
         SecureField(ui("密码"), text: $settings.password)
-        Picker("TLS", selection: $settings.sslMode) {
+        WorkbenchChoice("TLS", selection: $settings.sslMode, display: { Text(settings.sslMode == "verify-full" ? ui("验证证书和主机名") : settings.sslMode == "verify-ca" ? ui("验证证书") : ui("不加密（仅限本地）")) }) {
             Text(ui("验证证书和主机名")).tag("verify-full")
             Text(ui("验证证书")).tag("verify-ca")
             Text(ui("不加密（仅限本地）")).tag("disable")

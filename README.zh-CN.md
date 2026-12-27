@@ -19,6 +19,8 @@ OpenNavi 使用 SwiftUI 和 AppKit 构建。在同一个窗口里，可以写 SQ
 
 ## 快速开始
 
+[下载 OpenNavi 1.0.8 安装包及校验文件](https://github.com/ChensirJ/OpenNavi/releases/tag/v1.0.8)（Apple Silicon，macOS 14+）。安装包未经 Developer ID 签名或 Apple 公证，macOS 可能阻止安装。
+
 准备好完整版 Xcode 和 Homebrew。以下命令从源码构建本地应用；仓库不提供经 Apple 公证的安装包。
 
 ```sh
@@ -63,6 +65,8 @@ SELECT month, sales FROM orders ORDER BY month;
 - **查找对象**：使用侧栏搜索，按引擎支持情况切换表和视图、函数与存储过程、触发器、索引及序列。右键查看 DDL、复制名称或生成 SELECT 语句。
 
 ## SQL
+
+点击标签栏的 **+**，默认在当前数据库开启独立会话，不共享原标签的事务。未连接数据库时，新标签也保持未连接。
 
 有选区时只运行选中 SQL，没有选区时运行全文。不同标签页独立保留 SQL 草稿和结果。编辑器支持行号、高亮、补全、查找替换、格式化和执行计划。也可以从 **工具箱** 运行本地 SQL 文件。
 

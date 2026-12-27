@@ -182,14 +182,16 @@ struct DataGeneratorView: View {
         self.executeSQL = executeSQL
     }
 
-    var body: some View {
+    var body: some View { panelContent.workbenchTheme() }
+
+    @ViewBuilder private var panelContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Label((AppLanguage.english ? "Data Generator · \(payload.table.label)" : "数据生成器 · \(payload.table.label)"), systemImage: "wand.and.stars").font(.title3.weight(.semibold))
                 Spacer()
                 HStack(spacing: 6) {
                     Text(ui("生成行数")).font(.caption).foregroundStyle(.secondary)
-                    Picker(ui("行数"), selection: $vm.rowCount) {
+                    WorkbenchChoice(ui("行数"), selection: $vm.rowCount, showTitle: false, display: { Text(String(vm.rowCount)) }) {
                         Text(ui("10 行")).tag(10)
                         Text(ui("50 行")).tag(50)
                         Text(ui("100 行")).tag(100)
@@ -200,7 +202,7 @@ struct DataGeneratorView: View {
                 Button(ui("刷新预览"), systemImage: "arrow.clockwise") { vm.regeneratePreview() }
                 Button(ui("关闭")) { dismiss() }
             }
-            .padding(16).background(.bar)
+            .padding(16).background(WorkbenchPalette.canvas)
             Divider()
 
             VSplitView {
@@ -222,7 +224,7 @@ struct DataGeneratorView: View {
                                 HStack(spacing: 8) {
                                     Text(cfg.columnName).font(.system(.callout, design: .monospaced)).frame(width: 150, alignment: .leading).lineLimit(1)
                                     Text(cfg.dataType).font(.caption).foregroundStyle(.secondary).frame(width: 120, alignment: .leading).lineLimit(1)
-                                    Picker("", selection: $cfg.rule) {
+                                    WorkbenchChoice("", selection: $cfg.rule, showTitle: false, display: { Text(ui(cfg.rule.rawValue)) }) {
                                         ForEach(GeneratorRuleKind.allCases) { rule in
                                             Text(ui(rule.rawValue)).tag(rule)
                                         }
@@ -298,10 +300,10 @@ struct DataGeneratorView: View {
                         }
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(WorkbenchButtonStyle(primary: true))
                 .disabled(vm.running || vm.configs.allSatisfy { $0.rule == .skip })
             }
-            .padding(16).background(.bar)
+            .padding(16).background(WorkbenchPalette.canvas)
         }
         .frame(width: 920, height: 640)
     }
