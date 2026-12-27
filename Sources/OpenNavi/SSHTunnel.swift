@@ -17,13 +17,13 @@ struct SSHTunnelSettings: Codable, Hashable, Sendable {
         guard !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !user.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let portNum = UInt16(port), portNum > 0 else {
-            throw DatabaseError(message: "SSH 隧道配置无效：请填写 SSH 主机、用户名和有效端口。")
+            throw DatabaseError(message: ui("SSH 隧道配置无效：请填写 SSH 主机、用户名和有效端口。"))
         }
         let keyPath = identityFile.trimmingCharacters(in: .whitespacesAndNewlines)
         if !keyPath.isEmpty {
             let expanded = (keyPath as NSString).expandingTildeInPath
             guard FileManager.default.fileExists(atPath: expanded) else {
-                throw DatabaseError(message: "找不到 SSH 私钥文件：\(expanded)")
+                throw DatabaseError(message: (AppLanguage.english ? "SSH private key not found: \(expanded)" : "找不到 SSH 私钥文件：\(expanded)"))
             }
         }
     }
@@ -65,7 +65,7 @@ final class SSHTunnel {
         do {
             try proc.run()
         } catch {
-            throw DatabaseError(message: "启动 SSH 隧道失败：\(error.localizedDescription)")
+            throw DatabaseError(message: (AppLanguage.english ? "Cannot start SSH tunnel: \(error.localizedDescription)" : "启动 SSH 隧道失败：\(error.localizedDescription)"))
         }
         self.process = proc
 
@@ -75,7 +75,7 @@ final class SSHTunnel {
             if !proc.isRunning {
                 let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
                 let errText = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                throw DatabaseError(message: errText.isEmpty ? "SSH 隧道意外退出（状态码 \(proc.terminationStatus)）。" : "SSH 隧道失败：\(errText)")
+                throw DatabaseError(message: errText.isEmpty ? (AppLanguage.english ? "SSH tunnel exited unexpectedly (status \(proc.terminationStatus))." : "SSH 隧道意外退出（状态码 \(proc.terminationStatus)）。") : (AppLanguage.english ? "SSH tunnel failed: \(errText)" : "SSH 隧道失败：\(errText)"))
             }
             if Self.canConnectLocal(port: port) {
                 return
@@ -84,7 +84,7 @@ final class SSHTunnel {
         }
 
         proc.terminate()
-        throw DatabaseError(message: "SSH 隧道连接超时（请确认已配置 SSH 公钥认证且主机可达）。")
+        throw DatabaseError(message: ui("SSH 隧道连接超时（请确认已配置 SSH 公钥认证且主机可达）。"))
     }
 
     deinit {
@@ -99,7 +99,7 @@ final class SSHTunnel {
 
     private static func allocateLocalPort() throws -> UInt16 {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw DatabaseError(message: "无法创建本地端口以建立 SSH 隧道。") }
+        guard fd >= 0 else { throw DatabaseError(message: ui("无法创建本地端口以建立 SSH 隧道。")) }
         defer { Darwin.close(fd) }
 
         var addr = sockaddr_in()
@@ -113,7 +113,7 @@ final class SSHTunnel {
                 bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
             }
         }
-        guard bindResult == 0 else { throw DatabaseError(message: "无法分配本地转发端口。") }
+        guard bindResult == 0 else { throw DatabaseError(message: ui("无法分配本地转发端口。")) }
 
         var len = socklen_t(MemoryLayout<sockaddr_in>.size)
         let nameResult = withUnsafeMutablePointer(to: &addr) {
@@ -121,7 +121,7 @@ final class SSHTunnel {
                 getsockname(fd, $0, &len)
             }
         }
-        guard nameResult == 0 else { throw DatabaseError(message: "无法读取分配的本地端口。") }
+        guard nameResult == 0 else { throw DatabaseError(message: ui("无法读取分配的本地端口。")) }
         return UInt16(bigEndian: addr.sin_port)
     }
 

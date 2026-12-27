@@ -31,7 +31,7 @@ enum WorkbenchEntry {
 
 struct WorkbenchApp: App {
     var body: some Scene {
-        WindowGroup { WorkbenchWindow() }
+        WindowGroup { WorkbenchWindow().environment(\.locale, AppLanguage.locale) }
             .defaultSize(width: 1050, height: 720)
             .commands { WorkbenchCommands(); CommandGroup(after: .appSettings) { LanguageMenu() } }
     }
@@ -273,7 +273,7 @@ final class WorkbenchState: ObservableObject {
         guard !busy, !testingPostgres else { return }
         guard let port = UInt16(redis.port), port > 0, !redis.host.isEmpty else {
             postgresTestFailed = true
-            postgresTestMessage = "请填写有效的 Redis 主机和端口。"
+            postgresTestMessage = ui("请填写有效的 Redis 主机和端口。")
             return
         }
         loadRedisProfiles()
@@ -294,7 +294,7 @@ final class WorkbenchState: ObservableObject {
         redis.profileIdentifier = id
         redis.profileName = stored.profileName
         postgresTestFailed = false
-        postgresTestMessage = "已保存 Redis 配置：\(stored.profileName ?? stored.label)"
+        postgresTestMessage = (AppLanguage.english ? "Saved Redis profile: \(stored.profileName ?? stored.label)" : "已保存 Redis 配置：\(stored.profileName ?? stored.label)")
     }
 
     func removeRedisProfile(_ settings: RedisSettings) {
@@ -342,7 +342,7 @@ final class WorkbenchState: ObservableObject {
             mysql.profileName = stored.profileName
             mysql.profileGroup = stored.profileGroup
             postgresTestFailed = false
-            postgresTestMessage = "已保存 MySQL 配置：\(stored.profileDisplayName)"
+            postgresTestMessage = (AppLanguage.english ? "Saved MySQL profile: \(stored.profileDisplayName)" : "已保存 MySQL 配置：\(stored.profileDisplayName)")
         } catch {
             postgresTestFailed = true
             postgresTestMessage = error.localizedDescription
@@ -400,7 +400,7 @@ final class WorkbenchState: ObservableObject {
             sqliteFiles.removeAll { $0 == url }
             sqliteFiles.insert(url, at: 0)
             profileDefaults.set(sqliteFiles.map(\.path), forKey: "sqliteConnections")
-            status = "已打开 \(url.lastPathComponent) · \(objects.count) 个表或视图"
+            status = (AppLanguage.english ? "Opened \(url.lastPathComponent) · \(objects.count) tables or views" : "已打开 \(url.lastPathComponent) · \(objects.count) 个表或视图")
             showPostgres = false
         } catch {
             if direct { showPostgres = true }
@@ -423,7 +423,7 @@ final class WorkbenchState: ObservableObject {
             batchDestination = nil
             completionWords = await session.completionWords(for: objects)
             extraObjects = await session.extraObjects()
-            status = "已连接 MySQL · \(objects.count) 个表或视图"
+            status = (AppLanguage.english ? "Connected to MySQL · \(objects.count) tables or views" : "已连接 MySQL · \(objects.count) 个表或视图")
             showPostgres = false
         } catch {
             if direct { showPostgres = true }
@@ -443,7 +443,7 @@ final class WorkbenchState: ObservableObject {
         defer { busy = false }
         do {
             try await session.backupSQLite(to: url)
-            status = "已备份到 \(url.lastPathComponent)。"
+            status = (AppLanguage.english ? "Backup saved to \(url.lastPathComponent)." : "已备份到 \(url.lastPathComponent)。")
             showBackup = false
         } catch { backupError = error.localizedDescription }
     }
@@ -502,11 +502,11 @@ final class WorkbenchState: ObservableObject {
         } else if let legacy = try? decoder.decode([PostgresSettings].self, from: data) {
             imported = legacy
         } else {
-            throw DatabaseError(message: "无法读取 OpenNavi 连接配置 JSON。")
+            throw DatabaseError(message: ui("无法读取 OpenNavi 连接配置 JSON。"))
         }
         let validated = try imported.enumerated().map { index, profile in
             do { return try normalizedProfile(profile) }
-            catch { throw DatabaseError(message: "第 \(index + 1) 项配置无效：\(error.localizedDescription)") }
+            catch { throw DatabaseError(message: (AppLanguage.english ? "Invalid profile \(index + 1): \(error.localizedDescription)" : "第 \(index + 1) 项配置无效：\(error.localizedDescription)")) }
         }
         loadProfiles()
         var identifiers = Set(postgresProfiles.compactMap(\.profileIdentifier))
@@ -565,7 +565,7 @@ final class WorkbenchState: ObservableObject {
             postgres.profileName = saved.profileName
             postgres.profileGroup = saved.profileGroup
             postgresTestFailed = false
-            postgresTestMessage = "已保存配置：\(saved.profileDisplayName)"
+            postgresTestMessage = (AppLanguage.english ? "Saved profile: \(saved.profileDisplayName)" : "已保存配置：\(saved.profileDisplayName)")
         } catch {
             postgresTestFailed = true
             postgresTestMessage = error.localizedDescription
@@ -592,12 +592,12 @@ final class WorkbenchState: ObservableObject {
             completionWords = await session.completionWords(for: catalog)
             extraObjects = await session.extraObjects()
             updateConnectionLabel(settings.label)
-            status = "已打开 \(settings.label) · \(catalog.count) 个表或视图"
+            status = (AppLanguage.english ? "Opened \(settings.label) · \(catalog.count) tables or views" : "已打开 \(settings.label) · \(catalog.count) 个表或视图")
             showPostgres = false
         } catch {
             if direct { showPostgres = true }
             postgresTestFailed = true
-            postgresTestMessage = "连接失败：\(error.localizedDescription)"
+            postgresTestMessage = (AppLanguage.english ? "Connection failed: \(error.localizedDescription)" : "连接失败：\(error.localizedDescription)")
         }
     }
 
@@ -678,7 +678,7 @@ final class WorkbenchState: ObservableObject {
         batchDestination = connection?.destination
         postgres = connection?.postgres ?? PostgresSettings()
         mysql = connection?.mysql ?? MySQLSettings()
-        feedback = connection?.feedback ?? StatusFeedback(message: "打开 SQLite 或连接 PostgreSQL / MySQL。")
+        feedback = connection?.feedback ?? StatusFeedback(message: ui("打开 SQLite 或连接 PostgreSQL / MySQL。"))
         tableTab = connection?.tableTab ?? .data
         completionWords = connection?.completionWords ?? []
         extraObjects = connection?.extraObjects ?? []
@@ -833,7 +833,7 @@ final class WorkbenchState: ObservableObject {
             let preserveView = pagedTable == table
             try await loadTablePage(table, filter: preserveView ? appliedTableFilter : "", sort: preserveView ? tableSort : [],
                                     columnFilter: preserveView ? columnFilter : Postgres.ColumnFilter())
-            status = "已提交 \(count) 行变更并刷新数据。"
+            status = (AppLanguage.english ? "Committed \(count) changes and refreshed data." : "已提交 \(count) 行变更并刷新数据。")
         } catch {
             selectedTable = table
             tableTab = .data
@@ -847,8 +847,8 @@ final class WorkbenchState: ObservableObject {
             gridColumns = []
             hasPreviousTablePage = false
             result = QueryResult()
-            reportStatus("已提交 \(count) 行变更，但刷新失败。", kind: .warning)
-            failure = "变更已保存。请重新打开表数据。\n\(error.localizedDescription)"
+            reportStatus((AppLanguage.english ? "Committed \(count) changes but refresh failed." : "已提交 \(count) 行变更，但刷新失败。"), kind: .warning)
+            failure = (AppLanguage.english ? "Saved. Reopen the table.\n\(error.localizedDescription)" : "变更已保存。请重新打开表数据。\n\(error.localizedDescription)")
         }
     }
 
@@ -910,7 +910,7 @@ final class WorkbenchState: ObservableObject {
                 formRow = refreshed
             }
         } catch {
-            gridEdit?.error = "未能提交，全部草稿仍保留。\n\(error.localizedDescription)"
+            gridEdit?.error = (AppLanguage.english ? "Commit failed. All drafts retained.\n\(error.localizedDescription)" : "未能提交，全部草稿仍保留。\n\(error.localizedDescription)")
             reportStatus(ui("操作失败：未能提交，草稿仍保留。"), kind: .error)
         }
     }
@@ -951,10 +951,10 @@ final class WorkbenchState: ObservableObject {
         let keepRecordForm = resultMode == .record && pagedTable == table && !sqliteOpen
         let payload = try await session.tablePage(table, page: page, size: resultPageSize, cursor: cursor, filter: filter, sort: sort, columnFilter: columnFilter)
         if cursor != nil && payload.result.rows.isEmpty {
-            throw DatabaseError(message: "此方向已无可浏览的数据。请重新打开表以刷新。")
+            throw DatabaseError(message: ui("此方向已无可浏览的数据。请重新打开表以刷新。"))
         }
         if cursor != nil, let draft = gridEdit, payload.gridColumns != draft.columns {
-            throw DatabaseError(message: "表结构或编辑权限已变化，无法翻页。当前草稿仍保留。")
+            throw DatabaseError(message: ui("表结构或编辑权限已变化，无法翻页。当前草稿仍保留。"))
         }
         if cursor == nil { resultFilter = filter }
         clearQueryBatch()
@@ -1216,7 +1216,7 @@ struct WorkbenchView: View {
         .sheet(item: $model.dataReview) { review in
             DataReviewView(model: review, save: { selected in
                 let count = try await model.session.applySync(review.plan.id, selected: selected)
-                model.status = "目标库已同步 \(count) 行。"
+                model.status = (AppLanguage.english ? "Synced \(count) rows to target." : "目标库已同步 \(count) 行。")
                 return count
             }).onDisappear {
                 Task { await model.session.discardSync(review.plan.id) }
@@ -1228,7 +1228,7 @@ struct WorkbenchView: View {
             }, run: { id in
                 let run = try await model.session.runBatch(id)
                 if let objects = try? await model.session.objects() { refreshObjects(objects) }
-                model.status = "作业「\(run.jobName)」\(run.status.title)"
+                model.status = (AppLanguage.english ? "Job “\(run.jobName)”: \(run.status.title)" : "作业「\(run.jobName)」\(run.status.title)")
                 return run
             })
         }
@@ -1246,7 +1246,7 @@ struct WorkbenchView: View {
                 let refreshed = try await model.session.objects()
                 refreshObjects(refreshed)
                 model.completionWords = await model.session.completionWords(for: refreshed)
-                model.status = designer.isCreateMode ? "已创建表 \(designer.tableName)。" : "已更新表 \(designer.tableName) 结构。"
+                model.status = designer.isCreateMode ? (AppLanguage.english ? "Created table \(designer.tableName)." : "已创建表 \(designer.tableName)。") : (AppLanguage.english ? "Updated schema for \(designer.tableName)." : "已更新表 \(designer.tableName) 结构。")
             }
         }
         .sheet(item: $model.tableDDL) { payload in
@@ -1289,13 +1289,13 @@ struct WorkbenchView: View {
         .sheet(item: $model.dataGenerator) { payload in
             DataGeneratorView(payload: payload) { sql, count in
                 _ = try await model.session.run(sql)
-                model.status = "已向 \(payload.table.label) 生成并写入 \(count) 行测试数据。"
+                model.status = (AppLanguage.english ? "\(payload.table.label): inserted \(count) test rows." : "已向 \(payload.table.label) 生成并写入 \(count) 行测试数据。")
                 if model.pagedTable == payload.table {
                     try? await model.loadTablePage(payload.table)
                 }
             }
         }
-        .confirmationDialog("删除表 \(model.tablePendingDrop?.label ?? "")？",
+        .confirmationDialog((AppLanguage.english ? "Drop table \(model.tablePendingDrop?.label ?? "")?" : "删除表 \(model.tablePendingDrop?.label ?? "")？"),
                             isPresented: Binding(get: { model.tablePendingDrop != nil }, set: { if !$0 { model.tablePendingDrop = nil } }),
                             titleVisibility: .visible) {
             Button(ui("永久删除"), role: .destructive) {
@@ -1308,7 +1308,7 @@ struct WorkbenchView: View {
         } message: {
             Text(ui("此操作会永久删除该表及其全部数据，无法撤销。"))
         }
-        .confirmationDialog("清空表 \(model.tablePendingTruncate?.label ?? "")？",
+        .confirmationDialog((AppLanguage.english ? "Truncate table \(model.tablePendingTruncate?.label ?? "")?" : "清空表 \(model.tablePendingTruncate?.label ?? "")？"),
                             isPresented: Binding(get: { model.tablePendingTruncate != nil }, set: { if !$0 { model.tablePendingTruncate = nil } }),
                             titleVisibility: .visible) {
             Button(ui("清空全部数据"), role: .destructive) {
@@ -1340,7 +1340,7 @@ struct WorkbenchView: View {
                 model.connectionLabel = url.lastPathComponent
                 model.sqliteOpen = true
                 model.batchDestination = BatchDestination(sqlite: url)
-                model.status = "已连接示例数据库 · \(model.objects.count) 个对象"
+                model.status = (AppLanguage.english ? "Demo database connected · \(model.objects.count) objects" : "已连接示例数据库 · \(model.objects.count) 个对象")
                 if arguments.contains("--demo-dashboard") { model.showDashboard = true }
             } catch { model.failure = error.localizedDescription }
         }
@@ -1515,7 +1515,7 @@ struct WorkbenchView: View {
         do {
             try await Task.sleep(for: .milliseconds(350))
             guard request.sql.utf8.count <= SQLSyntax.validationBytes else {
-                model.sqlFeedback = .init(message: "SQL 超过 256 KiB；可选中一段进行校验。", icon: "info.circle")
+                model.sqlFeedback = .init(message: ui("SQL 超过 256 KiB；可选中一段进行校验。"), icon: "info.circle")
                 return
             }
             let scanWork = Task.detached { SQLSyntax.scan(request.sql, postgres: !request.sqlite) }
@@ -1527,7 +1527,7 @@ struct WorkbenchView: View {
                 return
             }
             guard scan.statements.count <= 100 else {
-                model.sqlFeedback = .init(message: "语句超过 100 条；可选中一段进行校验。", icon: "info.circle")
+                model.sqlFeedback = .init(message: ui("语句超过 100 条；可选中一段进行校验。"), icon: "info.circle")
                 return
             }
             guard let checked = try await model.session.validateSQL(scan.statements) else {
@@ -1536,7 +1536,7 @@ struct WorkbenchView: View {
                 return
             }
             try Task.checkCancellation()
-            model.sqlFeedback = .init(message: checked ? ui("语法检查通过 · 未执行 SQL") : "部分 SQLite 命令仅做本地检查 · 未执行 SQL",
+            model.sqlFeedback = .init(message: checked ? ui("语法检查通过 · 未执行 SQL") : ui("部分 SQLite 命令仅做本地检查 · 未执行 SQL"),
                                       icon: checked ? "checkmark.circle" : "info.circle")
         } catch {
             guard !Task.isCancelled else { return }
@@ -1567,7 +1567,7 @@ struct WorkbenchView: View {
             ZStack {
                 Color.black.opacity(0.16).contentShape(Rectangle())
                 VStack(alignment: .leading, spacing: 12) {
-                    Label("关闭 \(tab)？", systemImage: "xmark.circle").font(.headline)
+                    Label((AppLanguage.english ? "Close \(tab)?" : "关闭 \(tab)？"), systemImage: "xmark.circle").font(.headline)
                     Text(ui("此标签的 SQL 草稿和结果将丢失，数据库会话将断开。"))
                         .foregroundStyle(.secondary)
                     HStack {
@@ -1609,7 +1609,7 @@ struct WorkbenchView: View {
                 try await model.applyColumnFilter(draft)
                 model.columnFilterDraft = nil
                 let count = draft.allConditions.count
-                model.status = count == 0 ? ui("已清除列条件。") : "已应用 \(count) 项列条件。"
+                model.status = count == 0 ? ui("已清除列条件。") : (AppLanguage.english ? "Applied \(count) column filters." : "已应用 \(count) 项列条件。")
             } catch {
                 model.columnFilterError = error.localizedDescription
             }
@@ -1639,7 +1639,7 @@ struct WorkbenchView: View {
                     .background(accent.opacity(model.connectionLabel == nil ? 0.08 : 0.14), in: RoundedRectangle(cornerRadius: 7))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.connectionLabel ?? ui("数据库对象")).font(.callout.weight(.semibold)).lineLimit(1)
-                    Text(model.connectionLabel == nil ? ui("点击右上角「连接」开始") : "\(model.activeEngine.rawValue) · \(model.objects.count) 个对象")
+                    Text(model.connectionLabel == nil ? ui("点击右上角「连接」开始") : (AppLanguage.english ? "\(model.activeEngine.rawValue) · \(model.objects.count) objects" : "\(model.activeEngine.rawValue) · \(model.objects.count) 个对象"))
                         .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)
@@ -1665,7 +1665,7 @@ struct WorkbenchView: View {
             }
             if let draft = model.gridEdit, draft.hasChanges {
                 let count = draft.changes.count + draft.inserts.count
-                Label("\(count) 行待提交", systemImage: "pencil.circle")
+                Label((AppLanguage.english ? "\(count) pending rows" : "\(count) 行待提交"), systemImage: "pencil.circle")
                     .foregroundStyle(Color.orange).fixedSize()
             }
             if !model.result.columns.isEmpty {
@@ -1693,7 +1693,7 @@ struct WorkbenchView: View {
                 Label(ui("未连接"), systemImage: "circle.dotted").fixedSize()
             }
         }
-        .help(model.connectionLabel.map { "\(database) · \($0) · \(model.objects.count) 个对象" } ?? "未连接数据库")
+        .help(model.connectionLabel.map { (AppLanguage.english ? "\(database) · \($0) · \(model.objects.count) objects" : "\(database) · \($0) · \(model.objects.count) 个对象") } ?? ui("未连接数据库"))
         .accessibilityElement(children: .combine)
     }
 
@@ -1758,7 +1758,7 @@ struct WorkbenchView: View {
                         .lineLimit(1).truncationMode(.middle).frame(maxWidth: 155)
                 }
             }.help(connection ?? ui("此标签未连接"))
-            WorkbenchActionButton(id: "query.close.\(tab)", title: "关闭 \(tab)", icon: "xmark",
+            WorkbenchActionButton(id: "query.close.\(tab)", title: (AppLanguage.english ? "Close \(tab)" : "关闭 \(tab)"), icon: "xmark",
                                   willPress: model.rememberTabCloseFocus(in:)) { model.tabToClose = tab }
         }
         .buttonStyle(.plain)
@@ -1844,7 +1844,7 @@ struct WorkbenchView: View {
         List(filteredExtraObjects) { obj in
             VStack(alignment: .leading, spacing: 2) {
                 Label(obj.name, systemImage: obj.kind.icon).lineLimit(1)
-                if let subtitle = [obj.schema, obj.tableName.map { "表: \($0)" }].compactMap({ $0 }).joined(separator: " · ") as String?, !subtitle.isEmpty {
+                if let subtitle = [obj.schema, obj.tableName.map { (AppLanguage.english ? "Table: \($0)" : "表: \($0)") }].compactMap({ $0 }).joined(separator: " · ") as String?, !subtitle.isEmpty {
                     Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
@@ -1885,7 +1885,7 @@ struct WorkbenchView: View {
                 .disabled(model.busy || model.sql.isEmpty)
             Button(ui("执行计划"), systemImage: "list.bullet.indent", action: runExplain)
                 .controlSize(.small)
-                .help("分析当前 SQL 的执行计划 (EXPLAIN)")
+                .help(ui("分析当前 SQL 的执行计划 (EXPLAIN)"))
                 .disabled(!model.canPerform(.run))
             Menu {
                 Button(ui("查询历史…"), systemImage: "clock") { model.showQueryHistory = true }
@@ -1945,7 +1945,7 @@ struct WorkbenchView: View {
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
             if serverTableFilter {
                 let count = model.columnFilter.allConditions.count
-                WorkbenchActionButton(id: "column-filter.open", title: count == 0 ? ui("按列筛选") : "已应用 \(count) 项列条件",
+                WorkbenchActionButton(id: "column-filter.open", title: count == 0 ? ui("按列筛选") : (AppLanguage.english ? "\(count) column filters applied" : "已应用 \(count) 项列条件"),
                                       icon: count == 0 ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill",
                                       enabled: !model.busy && model.gridEdit == nil) {
                     model.columnFilterError = nil
@@ -1956,7 +1956,7 @@ struct WorkbenchView: View {
                                           icon: model.appendNextSort ? "plus.circle.fill" : "plus.circle", enabled: !model.busy && model.gridEdit == nil) {
                         model.appendNextSort.toggle()
                     }
-                    WorkbenchActionButton(id: "results.sort.clear", title: "清除排序（按住 Shift 点击列标题可追加排序列）",
+                    WorkbenchActionButton(id: "results.sort.clear", title: ui("清除排序（按住 Shift 点击列标题可追加排序列）"),
                                           icon: "arrow.up.arrow.down.circle", enabled: !model.busy && model.gridEdit == nil) {
                         perform { try await model.applyTableSort([]) }
                     }
@@ -1979,7 +1979,7 @@ struct WorkbenchView: View {
                     Button(ui("上一页"), systemImage: "chevron.left") { model.resultPage -= 1 }
                         .labelStyle(.iconOnly).buttonStyle(.borderless)
                         .disabled(model.resultPage == 0)
-                    Text("第 \(model.resultPage + 1) / \(resultPageCount) 页")
+                    Text((AppLanguage.english ? "Page \(model.resultPage + 1) of \(resultPageCount)" : "第 \(model.resultPage + 1) / \(resultPageCount) 页"))
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     Button(ui("下一页"), systemImage: "chevron.right") { model.resultPage += 1 }
                         .labelStyle(.iconOnly).buttonStyle(.borderless)
@@ -2182,10 +2182,10 @@ struct WorkbenchView: View {
                     defer { client.close() }
                     let pong = try client.ping()
                     let count = try client.dbSize()
-                    return "\(pong) · DB \(settings.database) 共 \(count) 个 Key"
+                    return (AppLanguage.english ? "\(pong) · DB \(settings.database) · \(count) keys" : "\(pong) · DB \(settings.database) 共 \(count) 个 Key")
                 }.value
                 model.postgresTestFailed = false
-                model.postgresTestMessage = "连接成功：\(info)"
+                model.postgresTestMessage = (AppLanguage.english ? "Connected: \(info)" : "连接成功：\(info)")
             } catch {
                 model.postgresTestFailed = true
                 model.postgresTestMessage = error.localizedDescription
@@ -2256,7 +2256,8 @@ struct WorkbenchView: View {
         Task { @MainActor in
             defer { model.testingPostgres = false }
             do {
-                model.postgresTestMessage = "连接成功：\(try await model.session.testMySQLConnection(settings))"
+                let endpoint = try await model.session.testMySQLConnection(settings)
+                model.postgresTestMessage = AppLanguage.english ? "Connected: \(endpoint)" : "连接成功：\(endpoint)"
                 model.postgresTestFailed = false
             } catch { model.postgresTestFailed = true; model.postgresTestMessage = error.localizedDescription }
         }
@@ -2358,7 +2359,7 @@ struct WorkbenchView: View {
         do {
             let result = try model.importProfiles(from: url)
             model.postgresTestFailed = false
-            model.postgresTestMessage = "已导入 \(result.added) 项配置，跳过 \(result.skipped) 项重复配置。"
+            model.postgresTestMessage = (AppLanguage.english ? "Imported \(result.added) profiles, skipped \(result.skipped) duplicates." : "已导入 \(result.added) 项配置，跳过 \(result.skipped) 项重复配置。")
         } catch {
             model.postgresTestFailed = true
             model.postgresTestMessage = error.localizedDescription
@@ -2373,7 +2374,7 @@ struct WorkbenchView: View {
         do {
             let count = try model.exportProfiles(to: url)
             model.postgresTestFailed = false
-            model.postgresTestMessage = "已导出 \(count) 项配置，不包含密码。"
+            model.postgresTestMessage = (AppLanguage.english ? "Exported \(count) profiles without passwords." : "已导出 \(count) 项配置，不包含密码。")
         } catch {
             model.postgresTestFailed = true
             model.postgresTestMessage = error.localizedDescription
@@ -2389,7 +2390,7 @@ struct WorkbenchView: View {
             do {
                 let endpoint = try await model.session.testPostgresConnection(settings)
                 model.postgresTestFailed = false
-                model.postgresTestMessage = "连接成功：\(endpoint)"
+                model.postgresTestMessage = (AppLanguage.english ? "Connected: \(endpoint)" : "连接成功：\(endpoint)")
             } catch {
                 model.postgresTestFailed = true
                 model.postgresTestMessage = error.localizedDescription
@@ -2400,7 +2401,7 @@ struct WorkbenchView: View {
     private func compareStructure() {
         if model.sqliteOpen {
             let panel = NSOpenPanel()
-            panel.message = "选择作为目标的 SQLite 数据库。仅比较结构，不会写入目标。"
+            panel.message = ui("选择作为目标的 SQLite 数据库。仅比较结构，不会写入目标。")
             panel.prompt = ui("比较")
             panel.canChooseDirectories = false
             guard panel.runModal() == .OK, let url = panel.url, let source = model.connectionLabel else { return }
@@ -2427,7 +2428,7 @@ struct WorkbenchView: View {
         guard let table = model.selectedTable, !table.isView, let source = model.connectionLabel else { return }
         if model.sqliteOpen {
             let panel = NSOpenPanel()
-            panel.message = "选择含有同名表「\(table.name)」的目标 SQLite 文件。比较不会写入；提交时才同步所选差异。"
+            panel.message = (AppLanguage.english ? "Choose a SQLite file containing “\(table.name)”. Comparison is read-only until you apply selected changes." : "选择含有同名表「\(table.name)」的目标 SQLite 文件。比较不会写入；提交时才同步所选差异。")
             panel.prompt = ui("比较")
             panel.canChooseDirectories = false
             guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -2453,7 +2454,7 @@ struct WorkbenchView: View {
     private var mysqlCompareForm: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(model.dataSourceTable == nil ? ui("比较 MySQL 结构") : ui("比较 MySQL 数据")).font(.headline)
-            Text(model.dataSourceTable.map { "源表：\($0.label)。预览和确认后才写入目标。" } ?? "当前连接是源。下方目标连接只用于读取结构。")
+            Text(model.dataSourceTable.map { (AppLanguage.english ? "Source: \($0.label). Writes only after review and confirmation." : "源表：\($0.label)。预览和确认后才写入目标。") } ?? ui("当前连接是源。下方目标连接只用于读取结构。"))
                 .foregroundStyle(.secondary)
             Form {
                 if model.dataSourceTable == nil { TextField(ui("源数据库 (Schema)"), text: $model.sourceSchema) }
@@ -2497,7 +2498,7 @@ struct WorkbenchView: View {
     private var postgresCompareForm: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(model.dataSourceTable == nil ? ui("比较 PostgreSQL 结构") : ui("比较 PostgreSQL 数据")).font(.headline)
-            Text(model.dataSourceTable.map { "源表：\($0.label)。预览和确认后才写入目标。" } ?? "当前连接是源。下方目标连接只用于读取结构。")
+            Text(model.dataSourceTable.map { (AppLanguage.english ? "Source: \($0.label). Writes only after review and confirmation." : "源表：\($0.label)。预览和确认后才写入目标。") } ?? ui("当前连接是源。下方目标连接只用于读取结构。"))
                 .foregroundStyle(.secondary)
             Form {
                 if model.dataSourceTable == nil { TextField(ui("源 Schema"), text: $model.sourceSchema) }
@@ -2554,7 +2555,7 @@ struct WorkbenchView: View {
                         ForEach(batch.results.indices, id: \.self) { index in
                             let selected = index == model.queryResultIndex
                             WorkbenchActionButton(id: "query.result.\(index)",
-                                                  title: "\(selected ? "✓ " : "")结果 \(index + 1)", enabled: !model.busy) {
+                                                  title: (AppLanguage.english ? "\(selected ? "✓ " : "")Result \(index + 1)" : "\(selected ? "✓ " : "")结果 \(index + 1)"), enabled: !model.busy) {
                                 model.selectQueryResult(index)
                             }
                         }
@@ -2649,14 +2650,14 @@ struct WorkbenchView: View {
             let draft = model.gridEdit
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Label("单行表单 · 第 \(row + 1) / \(model.result.rows.count) 条", systemImage: "list.bullet.rectangle")
+                    Label((AppLanguage.english ? "Record \(row + 1) of \(model.result.rows.count)" : "单行表单 · 第 \(row + 1) / \(model.result.rows.count) 条"), systemImage: "list.bullet.rectangle")
                     WorkbenchActionButton(id: "record.previous", title: ui("上一条记录"), icon: "chevron.left",
                                           enabled: !model.busy && draft == nil && row > 0) { model.selectFormRow(row - 1) }
                     WorkbenchActionButton(id: "record.next", title: ui("下一条记录"), icon: "chevron.right",
                                           enabled: !model.busy && draft == nil && row + 1 < model.result.rows.count) { model.selectFormRow(row + 1) }
                     Spacer()
                     if let draft {
-                        Text("\(draft.changedCellCount) 个字段待提交").foregroundStyle(.secondary)
+                        Text((AppLanguage.english ? "\(draft.changedCellCount) pending fields" : "\(draft.changedCellCount) 个字段待提交")).foregroundStyle(.secondary)
                         WorkbenchActionButton(id: "record.discard", title: ui("取消编辑"), enabled: !draft.saving,
                                               cancelAction: true, action: model.discardGridEdit)
                         WorkbenchActionButton(id: "record.commit", title: ui("保存此行"), enabled: !draft.saving && draft.hasChanges) {
@@ -2737,8 +2738,8 @@ struct WorkbenchView: View {
                         if let priority, model.tableSort.count > 1 {
                             Text("\(priority + 1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
-                        let order = priority.map { "第 \($0 + 1) 排序列，" } ?? ""
-                        WorkbenchActionButton(id: "results.sort.\(index)", title: "\(column)：\(order)\(direction)；按住 Shift 保留其他排序列",
+                        let order = priority.map { (AppLanguage.english ? "Sort key \($0 + 1), " : "第 \($0 + 1) 排序列，") } ?? ""
+                        WorkbenchActionButton(id: "results.sort.\(index)", title: (AppLanguage.english ? "\(column): \(order)\(direction). Hold Shift to preserve other sort keys." : "\(column)：\(order)\(direction)；按住 Shift 保留其他排序列"),
                                               icon: sort.map { $0.ascending ? "arrow.up" : "arrow.down" } ?? "arrow.up.arrow.down",
                                               enabled: !model.busy && model.gridEdit == nil) {
                             let adding = model.appendNextSort || NSEvent.modifierFlags.contains(.shift)
@@ -2777,7 +2778,7 @@ struct WorkbenchView: View {
                         Text(label).lineLimit(1).foregroundStyle(value == nil ? Color.secondary : Color.primary)
                         Spacer(minLength: 0)
                         if column.insertable {
-                            WorkbenchActionButton(id: "grid.insert.edit.\(row).\(index)", title: "输入 \(column.name)", icon: "pencil", enabled: !draft.saving && !model.busy) {
+                            WorkbenchActionButton(id: "grid.insert.edit.\(row).\(index)", title: (AppLanguage.english ? "Enter \(column.name)" : "输入 \(column.name)"), icon: "pencil", enabled: !draft.saving && !model.busy) {
                                 model.selectNewGridCell(cell)
                             }
                         }
@@ -2791,7 +2792,7 @@ struct WorkbenchView: View {
                 Divider().frame(width: 4)
             }
         }.background(Color.accentColor.opacity(0.12))
-            .accessibilityLabel("待新增第 \(row + 1) 行")
+            .accessibilityLabel((AppLanguage.english ? "Pending insert \(row + 1)" : "待新增第 \(row + 1) 行"))
     }
 
     private func resultRow(_ cells: [String?], row: Int, widths: [CGFloat]) -> some View {
@@ -2811,7 +2812,7 @@ struct WorkbenchView: View {
                             .help(displayed ?? "NULL")
                         Spacer(minLength: 0)
                         if serverTableFilter, model.gridEditableColumns.contains(model.result.columns[index]) {
-                            WorkbenchActionButton(id: "grid.edit.\(row).\(index)", title: "编辑 \(model.result.columns[index])", icon: "pencil", enabled: !model.busy && model.gridEdit?.saving != true) {
+                            WorkbenchActionButton(id: "grid.edit.\(row).\(index)", title: (AppLanguage.english ? "Edit \(model.result.columns[index])" : "编辑 \(model.result.columns[index])"), icon: "pencil", enabled: !model.busy && model.gridEdit?.saving != true) {
                                 Task { await model.beginGridEdit(row: row, column: index) }
                             }
                         }
@@ -2864,7 +2865,7 @@ struct WorkbenchView: View {
             defer { model.busy = false }
             do { try await operation() }
             catch {
-                model.reportStatus("操作失败：\(error.localizedDescription)", kind: .error)
+                model.reportStatus((AppLanguage.english ? "Operation failed: \(error.localizedDescription)" : "操作失败：\(error.localizedDescription)"), kind: .error)
                 model.failure = error.localizedDescription
             }
         }
@@ -2881,7 +2882,7 @@ struct WorkbenchView: View {
     private func createSQLiteFile() {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "new-database.sqlite"
-        panel.message = "选择新 SQLite 数据库文件的保存位置。"
+        panel.message = ui("选择新 SQLite 数据库文件的保存位置。")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { await model.connectSQLiteFile(url, create: true) }
     }
@@ -2934,7 +2935,7 @@ struct WorkbenchView: View {
             model.result = plan
             model.resultPage = 0
             model.resultMode = .table
-            model.status = "执行计划分析完成 · \(plan.rows.count) 行"
+            model.status = (AppLanguage.english ? "Plan ready · \(plan.rows.count) rows" : "执行计划分析完成 · \(plan.rows.count) 行")
         }
     }
 
@@ -2945,7 +2946,7 @@ struct WorkbenchView: View {
             let refreshed = try await model.session.objects()
             refreshObjects(refreshed)
             model.completionWords = await model.session.completionWords(for: refreshed)
-            model.status = "已删除 \(object.label)。"
+            model.status = (AppLanguage.english ? "Dropped \(object.label)." : "已删除 \(object.label)。")
         }
     }
 
@@ -2954,7 +2955,7 @@ struct WorkbenchView: View {
             let target = model.activeEngine == .mysql ? MySQL.qualified(object) : object.qualifiedName
             let sql = model.activeEngine == .sqlite ? "DELETE FROM \(target);" : "TRUNCATE TABLE \(target);"
             _ = try await model.session.run(sql)
-            model.status = "已清空表 \(object.label) 的全部数据。"
+            model.status = (AppLanguage.english ? "Removed all rows from \(object.label)." : "已清空表 \(object.label) 的全部数据。")
         }
     }
 
@@ -2962,7 +2963,7 @@ struct WorkbenchView: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.plainText]
         panel.allowsMultipleSelection = false
-        panel.message = "选择要在当前连接执行的 .sql 脚本文件。"
+        panel.message = ui("选择要在当前连接执行的 .sql 脚本文件。")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let content = try String(contentsOf: url, encoding: .utf8)
@@ -2976,12 +2977,12 @@ struct WorkbenchView: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
         panel.nameFieldStringValue = "\(name.replacingOccurrences(of: " ", with: "_"))_dump.sql"
-        panel.message = "导出表结构（DDL）与数据（INSERT 语句）为 SQL 脚本。"
+        panel.message = ui("导出表结构（DDL）与数据（INSERT 语句）为 SQL 脚本。")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         perform {
             model.status = ui("正在转储 SQL…")
             let count = try await model.session.dumpSQL(objects: objects, to: url)
-            model.status = "已转储 \(count) 行到 \(url.lastPathComponent)。"
+            model.status = (AppLanguage.english ? "Dumped \(count) rows to \(url.lastPathComponent)." : "已转储 \(count) 行到 \(url.lastPathComponent)。")
         }
     }
 
@@ -2995,7 +2996,7 @@ struct WorkbenchView: View {
         do {
             let encoded = ResultExporter.encode(result, format: format, tableName: baseName, mysql: model.activeEngine == .mysql)
             try encoded.write(to: url, atomically: true, encoding: .utf8)
-            model.status = "已导出 \(result.rows.count) 行（\(format.rawValue)）到 \(url.lastPathComponent)。"
+            model.status = (AppLanguage.english ? "Exported \(result.rows.count) rows (\(format.rawValue)) to \(url.lastPathComponent)." : "已导出 \(result.rows.count) 行（\(format.rawValue)）到 \(url.lastPathComponent)。")
         } catch {
             model.failure = error.localizedDescription
         }
@@ -3008,7 +3009,7 @@ struct WorkbenchView: View {
             refreshObjects(objects)
             model.extraObjects = await model.session.extraObjects()
             model.completionWords = await model.session.completionWords(for: objects)
-            model.status = "对象已刷新 · \(objects.count) 个表或视图 · \(model.extraObjects.count) 个扩展对象"
+            model.status = (AppLanguage.english ? "Refreshed · \(objects.count) tables or views · \(model.extraObjects.count) other objects" : "对象已刷新 · \(objects.count) 个表或视图 · \(model.extraObjects.count) 个扩展对象")
         }
     }
 
@@ -3022,7 +3023,7 @@ struct WorkbenchView: View {
         let source = model.sqliteOpen ? model.connectionLabel : nil
         return VStack(alignment: .leading, spacing: 14) {
             Label(ui("备份中心"), systemImage: "externaldrive").font(.title2.weight(.semibold))
-            Label(source.map { "来源：\($0)" } ?? "当前会话没有打开 SQLite 文件", systemImage: "cylinder")
+            Label(source.map { (AppLanguage.english ? "Source: \($0)" : "来源：\($0)") } ?? ui("当前会话没有打开 SQLite 文件"), systemImage: "cylinder")
             Text(ui("目前支持把当前 SQLite 数据库保存为独立文件，不关闭当前连接。"))
                 .font(.caption).foregroundStyle(.secondary)
             if let error = model.backupError {
@@ -3059,7 +3060,7 @@ struct WorkbenchView: View {
         guard serverTableFilter, let table = model.pagedTable else { return }
         perform {
             try await model.loadTablePage(table, filter: filter, sort: model.tableSort, columnFilter: model.columnFilter)
-            model.status = filter.isEmpty ? ui("已清除筛选。") : "已应用整表筛选 · 当前页 \(model.result.rows.count) 行"
+            model.status = filter.isEmpty ? ui("已清除筛选。") : (AppLanguage.english ? "Filter applied · \(model.result.rows.count) rows on this page" : "已应用整表筛选 · 当前页 \(model.result.rows.count) 行")
         }
     }
 
@@ -3076,7 +3077,7 @@ struct WorkbenchView: View {
             model.columnFilter = Postgres.ColumnFilter()
             model.resultPage = 0
             model.resultFilter = ""
-            model.status = "\(table.label) · \(model.result.rows.count) 个字段"
+            model.status = (AppLanguage.english ? "\(table.label) · \(model.result.rows.count) columns" : "\(table.label) · \(model.result.rows.count) 个字段")
         }
     }
 
@@ -3093,10 +3094,10 @@ struct WorkbenchView: View {
         if !review.warnings.isEmpty {
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "确认在「\(model.connectionLabel ?? model.activeEngine.rawValue)」执行？"
+            alert.messageText = (AppLanguage.english ? "Run on “\(model.connectionLabel ?? model.activeEngine.rawValue)”?" : "确认在「\(model.connectionLabel ?? model.activeEngine.rawValue)」执行？")
             var lines = Array(review.warnings.prefix(5))
-            if review.warnings.count > 5 { lines.append("另有 \(review.warnings.count - 5) 项提醒。") }
-            alert.informativeText = lines.joined(separator: "\n") + "\n\n请先确认连接和备份，已提交的更改可能无法撤销。"
+            if review.warnings.count > 5 { lines.append((AppLanguage.english ? "\(review.warnings.count - 5) additional warnings." : "另有 \(review.warnings.count - 5) 项提醒。")) }
+            alert.informativeText = lines.joined(separator: "\n") + ui("\n\n请先确认连接和备份，已提交的更改可能无法撤销。")
             alert.addButton(withTitle: ui("取消")).keyEquivalent = "\r"
             alert.addButton(withTitle: ui("仍然执行")).hasDestructiveAction = true
             guard alert.runModal() == .alertSecondButtonReturn else { return }
@@ -3149,7 +3150,7 @@ struct WorkbenchView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         perform {
             let count = try await model.session.importCSV(url, into: selectedTable)
-            model.status = "已向 \(selectedTable.label) 导入 \(count) 行。"
+            model.status = (AppLanguage.english ? "\(selectedTable.label): imported \(count) rows." : "已向 \(selectedTable.label) 导入 \(count) 行。")
         }
     }
 
@@ -3160,7 +3161,7 @@ struct WorkbenchView: View {
         guard let url = destination(result, paged) else { return }
         do {
             try CSV.encode(result).write(to: url, atomically: true, encoding: .utf8)
-            model.status = "已导出 \(result.rows.count) 行到 \(url.lastPathComponent)。"
+            model.status = (AppLanguage.english ? "Exported \(result.rows.count) rows to \(url.lastPathComponent)." : "已导出 \(result.rows.count) 行到 \(url.lastPathComponent)。")
         } catch { model.failure = error.localizedDescription }
     }
 

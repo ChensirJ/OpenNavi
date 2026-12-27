@@ -21,7 +21,7 @@ enum ConnectionKeychain {
         ]
         let status = SecItemAdd(query as CFDictionary, nil)
         guard status == errSecSuccess else {
-            throw DatabaseError(message: "无法将密码保存到钥匙串（状态码 \(status)）。")
+            throw DatabaseError(message: (AppLanguage.english ? "Cannot save password to Keychain (status \(status))." : "无法将密码保存到钥匙串（状态码 \(status)）。"))
         }
     }
 

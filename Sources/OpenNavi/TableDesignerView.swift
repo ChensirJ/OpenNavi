@@ -126,12 +126,12 @@ struct TableDesignerState: Identifiable {
         for (idx, col) in columns.enumerated() {
             let name = col.name.trimmingCharacters(in: .whitespacesAndNewlines)
             if name.isEmpty {
-                errors.append("第 \(idx + 1) 列名称不能为空。")
+                errors.append((AppLanguage.english ? "Column \(idx + 1) needs a name." : "第 \(idx + 1) 列名称不能为空。"))
             } else if !seenNames.insert(name.lowercased()).inserted {
-                errors.append("列名「\(name)」重复。")
+                errors.append((AppLanguage.english ? "Duplicate column “\(name)”." : "列名「\(name)」重复。"))
             }
             if !Self.isValidDataType(col.dataType, for: engine) {
-                errors.append("第 \(idx + 1) 列「\(name.isEmpty ? "#\(idx + 1)" : name)」的数据类型「\(col.dataType)」无效。")
+                errors.append((AppLanguage.english ? "Column \(idx + 1) “\(name.isEmpty ? "#\(idx + 1)" : name)” has invalid type “\(col.dataType)”." : "第 \(idx + 1) 列「\(name.isEmpty ? "#\(idx + 1)" : name)」的数据类型「\(col.dataType)」无效。"))
             }
         }
         return errors
@@ -345,7 +345,7 @@ struct TableDesignerView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Label(vm.draft.isCreateMode ? ui("新建表") : "设计表 · \(vm.draft.tableName)", systemImage: "tablecells.badge.ellipsis")
+            Label(vm.draft.isCreateMode ? ui("新建表") : (AppLanguage.english ? "Design Table · \(vm.draft.tableName)" : "设计表 · \(vm.draft.tableName)"), systemImage: "tablecells.badge.ellipsis")
                 .font(.title2.weight(.semibold))
             Text(vm.draft.engine.rawValue)
                 .font(.caption.weight(.medium))
@@ -355,7 +355,7 @@ struct TableDesignerView: View {
             Spacer()
             Picker("", selection: $vm.activeTab) {
                 ForEach(TableDesignerViewModel.Tab.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().frame(width: 210)
+            }.pickerStyle(.segmented).labelsHidden().frame(width: AppLanguage.english ? 270 : 210)
             switch vm.activeTab {
             case .columns:
                 Button(ui("添加列"), systemImage: "plus") {
@@ -397,7 +397,7 @@ struct TableDesignerView: View {
                     .disabled(!vm.draft.isCreateMode)
             }
             Spacer()
-            Text("共 \(vm.draft.columns.count) 列 · 主键 \(vm.draft.columns.filter(\.primaryKey).count) 列")
+            Text((AppLanguage.english ? "\(vm.draft.columns.count) columns · \(vm.draft.columns.filter(\.primaryKey).count) key columns" : "共 \(vm.draft.columns.count) 列 · 主键 \(vm.draft.columns.filter(\.primaryKey).count) 列"))
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
@@ -411,7 +411,7 @@ struct TableDesignerView: View {
                 Text(ui("列名")).frame(width: 155, alignment: .leading)
                 Text(ui("数据类型")).frame(width: 175, alignment: .leading)
                 Text(ui("非空")).frame(width: 40, alignment: .center)
-                Text(ui("主键")).frame(width: 40, alignment: .center)
+                Text(AppLanguage.english ? "PK" : ui("主键")).frame(width: 40, alignment: .center)
                 Text(ui("自增")).frame(width: 40, alignment: .center)
                 Text(ui("唯一")).frame(width: 40, alignment: .center)
                 Text(ui("默认值")).frame(maxWidth: .infinity, alignment: .leading)
@@ -534,7 +534,7 @@ struct TableDesignerView: View {
             .background(Color(nsColor: .controlBackgroundColor))
             Divider()
             if vm.draft.indexes.isEmpty {
-                ContentUnavailableView(ui("暂无自定义索引"), systemImage: "list.number", description: Text("点击右上角「添加索引」为表创建普通或唯一索引。"))
+                ContentUnavailableView(ui("暂无自定义索引"), systemImage: "list.number", description: Text(ui("点击右上角「添加索引」为表创建普通或唯一索引。")))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
@@ -574,7 +574,7 @@ struct TableDesignerView: View {
             .background(Color(nsColor: .controlBackgroundColor))
             Divider()
             if vm.draft.foreignKeys.isEmpty {
-                ContentUnavailableView(ui("暂无外键约束"), systemImage: "link", description: Text("点击右上角「添加外键」定义外键关联与级联策略。"))
+                ContentUnavailableView(ui("暂无外键约束"), systemImage: "link", description: Text(ui("点击右上角「添加外键」定义外键关联与级联策略。")))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
@@ -669,7 +669,7 @@ struct TableDDLView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("对象 DDL · \(payload.object.label)", systemImage: "doc.plaintext")
+                Label((AppLanguage.english ? "Object DDL · \(payload.object.label)" : "对象 DDL · \(payload.object.label)"), systemImage: "doc.plaintext")
                     .font(.title3.weight(.semibold))
                 Spacer()
                 Button(ui("关闭")) { dismiss() }

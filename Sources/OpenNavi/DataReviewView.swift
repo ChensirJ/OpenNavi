@@ -25,7 +25,7 @@ final class DataReviewState: ObservableObject, Identifiable {
     func summary(selectedOnly: Bool) -> String {
         let rows = selectedOnly ? plan.differences.filter { selected.contains($0.id) } : plan.differences
         return SyncDifference.Kind.allCases.map { kind in
-            "\(kind.rawValue) \(rows.filter { $0.kind == kind }.count)"
+            "\(ui(kind.rawValue)) \(rows.filter { $0.kind == kind }.count)"
         }.joined(separator: " · ")
     }
 }
@@ -39,9 +39,9 @@ struct DataReviewView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(ui("数据比较")).font(.title2)
             HStack(spacing: 14) {
-                endpoint("源 · \(model.plan.sourceCount) 行", model.source)
+                endpoint((AppLanguage.english ? "Source · \(model.plan.sourceCount) rows" : "源 · \(model.plan.sourceCount) 行"), model.source)
                 Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                endpoint("目标 · \(model.plan.targetCount) 行", model.target)
+                endpoint((AppLanguage.english ? "Target · \(model.plan.targetCount) rows" : "目标 · \(model.plan.targetCount) 行"), model.target)
             }
             if model.plan.differences.isEmpty {
                 ContentUnavailableView(ui("没有数据差异"), systemImage: "checkmark.circle")
@@ -74,7 +74,7 @@ struct DataReviewView: View {
                 Spacer()
                 if model.saving { ProgressView().controlSize(.small) }
                 if !model.plan.differences.isEmpty {
-                    Text("已选 \(model.selected.count) 行").font(.caption).foregroundStyle(.secondary)
+                    Text((AppLanguage.english ? "\(model.selected.count) rows selected" : "已选 \(model.selected.count) 行")).font(.caption).foregroundStyle(.secondary)
                     Button(ui("同步所选行…")) { model.confirming = true }.buttonStyle(.borderedProminent)
                         .disabled(model.selected.isEmpty || model.saving || model.finished)
                 }
@@ -86,8 +86,8 @@ struct DataReviewView: View {
                 Button(ui("提交到目标"), role: .destructive) { commit() }
                 Button(ui("取消"), role: .cancel) {}
             } message: {
-                let sequenceNote = model.plan.engine == .postgres ? "\n显式插入 ID 不会调整目标序列。" : ""
-                Text("\(model.summary(selectedOnly: true))\n\(model.target)\n发现冲突或写入错误时整批回滚。\(sequenceNote)")
+                let sequenceNote = model.plan.engine == .postgres ? ui("\n显式插入 ID 不会调整目标序列。") : ""
+                Text((AppLanguage.english ? "\(model.summary(selectedOnly: true))\n\(model.target)\nConflicts and write errors roll back the entire batch.\(sequenceNote)" : "\(model.summary(selectedOnly: true))\n\(model.target)\n发现冲突或写入错误时整批回滚。\(sequenceNote)"))
             }
     }
 
@@ -99,7 +99,7 @@ struct DataReviewView: View {
                         if enabled { model.selected.insert(difference.id) } else { model.selected.remove(difference.id) }
                         model.details = difference.id
                     })).toggleStyle(.checkbox).labelsHidden().disabled(model.saving || model.finished)
-                        .accessibilityLabel("选择\(difference.kind.rawValue)此行")
+                        .accessibilityLabel((AppLanguage.english ? "Select row: \(ui(difference.kind.rawValue))" : "选择\(ui(difference.kind.rawValue))此行"))
                     Text(ui(difference.kind.rawValue)).foregroundStyle(difference.kind == .delete ? .red : Color.accentColor)
                         .font(.caption.bold())
                     Text(difference.key.map(\.display).joined(separator: " · ")).lineLimit(1)
@@ -144,8 +144,11 @@ struct DataReviewView: View {
         let selected = model.selected
         Task { @MainActor in
             defer { model.saving = false; model.finished = true }
-            do { model.status = "已提交 \(try await save(selected)) 行。此预览已结束。" }
-            catch { model.status = "同步未完成：\(error.localizedDescription) 请关闭窗口并重新比较。" }
+            do {
+                let count = try await save(selected)
+                model.status = AppLanguage.english ? "Committed \(count) rows. This preview is closed." : "已提交 \(count) 行。此预览已结束。"
+            }
+            catch { model.status = (AppLanguage.english ? "Sync incomplete: \(error.localizedDescription) Close and compare again." : "同步未完成：\(error.localizedDescription) 请关闭窗口并重新比较。") }
         }
     }
 }

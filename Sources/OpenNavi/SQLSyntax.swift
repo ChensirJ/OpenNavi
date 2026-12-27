@@ -53,7 +53,7 @@ enum SQLSyntax {
                     else { advance() }
                 }
                 token(.comment, from: startOffset)
-                if nesting > 0 { result.diagnostic = "块注释未闭合。" }
+                if nesting > 0 { result.diagnostic = ui("块注释未闭合。") }
                 continue
             }
             if character == ";", depth == 0 {
@@ -81,14 +81,14 @@ enum SQLSyntax {
                     }
                 }
                 token(opening == "'" ? .string : .identifier, from: startOffset)
-                if !closed { result.diagnostic = "引号未闭合。" }
+                if !closed { result.diagnostic = ui("引号未闭合。") }
             } else if postgres, character == "$",
                       let match = dollarQuote.firstMatch(in: sql, options: [.anchored], range: NSRange(cursor..<sql.endIndex, in: sql)),
                       let range = Range(match.range, in: sql) {
                 let marker = String(sql[range])
                 cursor = range.upperBound
                 if let end = sql[cursor...].range(of: marker) { cursor = end.upperBound }
-                else { cursor = sql.endIndex; result.diagnostic = "美元引号未闭合。" }
+                else { cursor = sql.endIndex; result.diagnostic = ui("美元引号未闭合。") }
                 offset += sql[start..<cursor].utf16.count
                 token(.string, from: startOffset)
             } else if character.isLetter || character == "_" {
@@ -102,13 +102,13 @@ enum SQLSyntax {
             } else {
                 if character == "(" { depth += 1 }
                 if character == ")" {
-                    if depth == 0 { result.diagnostic = "多余的右括号。" }
+                    if depth == 0 { result.diagnostic = ui("多余的右括号。") }
                     else { depth -= 1 }
                 }
                 advance()
             }
         }
-        if depth > 0 && result.diagnostic == nil { result.diagnostic = "括号未闭合。" }
+        if depth > 0 && result.diagnostic == nil { result.diagnostic = ui("括号未闭合。") }
         if hasCode && collectStatements { result.statements.append(String(sql[statement...])) }
         return result
     }
@@ -195,7 +195,7 @@ actor SQLValidator {
                 else { skipped = true }
                 combined = ""
             }
-            if !combined.isEmpty { throw DatabaseError(message: "SQL 语句未结束。") }
+            if !combined.isEmpty { throw DatabaseError(message: ui("SQL 语句未结束。")) }
             return !skipped
         case nil: return false
         }

@@ -185,7 +185,7 @@ struct DataGeneratorView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Label("数据生成器 · \(payload.table.label)", systemImage: "wand.and.stars").font(.title3.weight(.semibold))
+                Label((AppLanguage.english ? "Data Generator · \(payload.table.label)" : "数据生成器 · \(payload.table.label)"), systemImage: "wand.and.stars").font(.title3.weight(.semibold))
                 Spacer()
                 HStack(spacing: 6) {
                     Text(ui("生成行数")).font(.caption).foregroundStyle(.secondary)
@@ -209,7 +209,7 @@ struct DataGeneratorView: View {
                         Text(ui("列名")).frame(width: 150, alignment: .leading)
                         Text(ui("类型")).frame(width: 120, alignment: .leading)
                         Text(ui("生成规则")).frame(width: 185, alignment: .leading)
-                        Text("参数（范围 / 枚举 / 域名 / 起始值）").frame(maxWidth: .infinity, alignment: .leading)
+                        Text(ui("参数（范围 / 枚举 / 域名 / 起始值）")).frame(maxWidth: .infinity, alignment: .leading)
                         Text("NULL%").frame(width: 65, alignment: .center)
                     }
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -283,7 +283,7 @@ struct DataGeneratorView: View {
                 Spacer()
                 if vm.running { ProgressView().controlSize(.small) }
                 Button(ui("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("生成并写入 \(vm.rowCount) 行", systemImage: "play.fill") {
+                Button((AppLanguage.english ? "Generate and insert \(vm.rowCount) rows" : "生成并写入 \(vm.rowCount) 行"), systemImage: "play.fill") {
                     vm.running = true
                     vm.errorMessage = nil
                     let generated = DataGeneratorEngine.generateRows(configs: vm.configs, count: vm.rowCount)

@@ -253,9 +253,9 @@ struct ERDiagramView: View {
 
     private var toolbar: some View {
         HStack(spacing: 12) {
-            Label("ER 关系图 · \(model.title)", systemImage: "point.3.connected.trianglepath.dotted")
+            Label((AppLanguage.english ? "ER Diagram · \(model.title)" : "ER 关系图 · \(model.title)"), systemImage: "point.3.connected.trianglepath.dotted")
                 .font(.title3.weight(.semibold))
-            Text("\(model.tables.count) 张表 · \(model.relations.count) 条外键关系")
+            Text((AppLanguage.english ? "\(model.tables.count) tables · \(model.relations.count) foreign keys" : "\(model.tables.count) 张表 · \(model.relations.count) 条外键关系"))
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
             HStack(spacing: 6) {
@@ -399,7 +399,7 @@ struct ERDiagramView: View {
                     .frame(height: rowHeight)
                 }
                 if remaining > 0 {
-                    Text("… 其余 \(remaining) 列")
+                    Text((AppLanguage.english ? "… \(remaining) more columns" : "… 其余 \(remaining) 列"))
                         .font(.caption2).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.vertical, 3)
@@ -418,7 +418,7 @@ struct ERDiagramView: View {
         HStack(spacing: 16) {
             Label(ui("主键"), systemImage: "key.fill").foregroundStyle(.orange)
             Label(ui("外键"), systemImage: "link").foregroundStyle(.blue)
-            Text("拖拽卡片可调整位置 · 双击表卡片直接浏览数据").foregroundStyle(.secondary)
+            Text(ui("拖拽卡片可调整位置 · 双击表卡片直接浏览数据")).foregroundStyle(.secondary)
             Spacer()
         }
         .font(.caption)

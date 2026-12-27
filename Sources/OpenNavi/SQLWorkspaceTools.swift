@@ -16,12 +16,13 @@ struct QueryHistoryEntry: Codable, Identifiable, Equatable {
 
 final class QueryHistoryStore: ObservableObject {
     static let shared = QueryHistoryStore()
-    private let url = OpenNaviStorage.location("QueryHistory.json")
+    private let url: URL
     private let maxEntries = 300
 
     @Published private(set) var entries: [QueryHistoryEntry] = []
 
-    init() {
+    init(url: URL = OpenNaviStorage.location("QueryHistory.json")) {
+        self.url = url
         entries = load()
     }
 
@@ -100,7 +101,7 @@ struct QueryHistoryView: View {
             Divider()
             if filtered.isEmpty {
                 ContentUnavailableView(ui("暂无查询历史"), systemImage: "clock",
-                                       description: Text("在 SQL 编辑器运行查询后会自动记录耗时与结果。"))
+                                       description: Text(ui("在 SQL 编辑器运行查询后会自动记录耗时与结果。")))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(filtered) { entry in
@@ -115,9 +116,9 @@ struct QueryHistoryView: View {
                             Spacer()
                             Text("\(entry.durationMs) ms").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             if entry.succeeded {
-                                Text("\(entry.rowCount) 行").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                Text((AppLanguage.english ? "\(entry.rowCount) rows" : "\(entry.rowCount) 行")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             }
-                            Text(entry.timestamp.formatted(date: .abbreviated, time: .standard))
+                            Text(entry.timestamp.formatted(AppLanguage.dateTime))
                                 .font(.caption2).foregroundStyle(.tertiary)
                         }
                         Text(entry.sql)
@@ -162,7 +163,7 @@ final class SQLSnippetStore: ObservableObject {
     static let defaults: [SQLSnippet] = [
         SQLSnippet(title: ui("分页查询"), category: ui("查询"), sql: "SELECT *\nFROM table_name\nORDER BY id DESC\nLIMIT 50 OFFSET 0;", builtIn: true),
         SQLSnippet(title: ui("分组统计与过滤"), category: ui("分析"), sql: "SELECT category, COUNT(*) AS total, SUM(amount) AS sum_amount\nFROM table_name\nGROUP BY category\nHAVING COUNT(*) > 1\nORDER BY total DESC;", builtIn: true),
-        SQLSnippet(title: "窗口函数排名 (ROW_NUMBER)", category: ui("分析"), sql: "SELECT *,\n       ROW_NUMBER() OVER (PARTITION BY group_col ORDER BY score DESC) AS rn\nFROM table_name;", builtIn: true),
+        SQLSnippet(title: ui("窗口函数排名 (ROW_NUMBER)"), category: ui("分析"), sql: "SELECT *,\n       ROW_NUMBER() OVER (PARTITION BY group_col ORDER BY score DESC) AS rn\nFROM table_name;", builtIn: true),
         SQLSnippet(title: ui("CTE 公用表表达式"), category: ui("查询"), sql: "WITH filtered AS (\n    SELECT *\n    FROM table_name\n    WHERE status = 'active'\n)\nSELECT * FROM filtered LIMIT 100;", builtIn: true),
         SQLSnippet(title: ui("左连接查询 (LEFT JOIN)"), category: ui("查询"), sql: "SELECT a.*, b.name AS related_name\nFROM table_a AS a\nLEFT JOIN table_b AS b ON b.a_id = a.id\nLIMIT 100;", builtIn: true),
         SQLSnippet(title: ui("查找重复记录"), category: ui("数据排查"), sql: "SELECT email, COUNT(*) AS duplicates\nFROM users\nGROUP BY email\nHAVING COUNT(*) > 1;", builtIn: true),
@@ -173,7 +174,17 @@ final class SQLSnippetStore: ObservableObject {
     @Published private(set) var customSnippets: [SQLSnippet] = []
 
     @Published private var hidden = UserDefaults.standard.stringArray(forKey: "hiddenBuiltinSQL") ?? []
-    var allSnippets: [SQLSnippet] { customSnippets + Self.defaults.filter { !hidden.contains($0.title) } }
+    // Previous versions saved localized titles. Recognize either language;
+    // new preferences use the SQL template so switching languages is stable.
+    var allSnippets: [SQLSnippet] {
+        customSnippets + Self.defaults.filter { snippet in
+            !hidden.contains { key in
+                key == snippet.sql || key == snippet.title ||
+                AppLanguage.translations[key] == snippet.title ||
+                AppLanguage.translations[snippet.title] == key
+            }
+        }
+    }
     func restoreDefaults() { hidden = []; UserDefaults.standard.removeObject(forKey: "hiddenBuiltinSQL") }
     var hasHidden: Bool { !hidden.isEmpty }
 
@@ -189,7 +200,7 @@ final class SQLSnippetStore: ObservableObject {
 
     func remove(_ id: UUID) {
         if let item = Self.defaults.first(where: { $0.id == id }) {
-            hidden.append(item.title)
+            hidden.append(item.sql)
             UserDefaults.standard.set(hidden, forKey: "hiddenBuiltinSQL")
             return
         }
@@ -336,7 +347,7 @@ struct CellInspectorView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("单元格检视 · 第 \(payload.rowNumber) 行 · \(payload.column)", systemImage: "doc.text.magnifyingglass")
+                Label((AppLanguage.english ? "Cell · Row \(payload.rowNumber) · \(payload.column)" : "单元格检视 · 第 \(payload.rowNumber) 行 · \(payload.column)"), systemImage: "doc.text.magnifyingglass")
                     .font(.headline)
                 Spacer()
                 if formattedJSON != nil {
@@ -356,7 +367,7 @@ struct CellInspectorView: View {
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
             HStack {
                 if let val = payload.value {
-                    Text("\(val.count) 字符 · \(val.utf8.count) 字节").font(.caption).foregroundStyle(.secondary)
+                    Text((AppLanguage.english ? "\(val.count) characters · \(val.utf8.count) bytes" : "\(val.count) 字符 · \(val.utf8.count) 字节")).font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text(ui("NULL 值")).font(.caption).foregroundStyle(.secondary)
                 }

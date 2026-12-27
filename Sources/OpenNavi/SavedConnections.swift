@@ -66,6 +66,6 @@ struct SavedConnections: View {
             Spacer(minLength: 0)
         }
         .frame(height: 26).contentShape(Rectangle()).onTapGesture(count: 2, perform: action)
-        .help("双击连接 · " + name).accessibilityAddTraits(.isButton).accessibilityAction { action() }
+        .help(ui("双击连接 · ") + name).accessibilityAddTraits(.isButton).accessibilityAction { action() }
     }
 }

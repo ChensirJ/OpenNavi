@@ -68,17 +68,17 @@ enum TableEditing {
 
     static func apply(_ changes: [Int: RowChange], to snapshot: TableSnapshot, dialect: Dialect,
                       execute: (String, [String?]) throws -> Int64) throws -> Int {
-        guard snapshot.canEdit else { throw DatabaseError(message: "此表没有主键，不能编辑。") }
+        guard snapshot.canEdit else { throw DatabaseError(message: ui("此表没有主键，不能编辑。")) }
         let quote = dialect == .mysql ? MySQL.identifier : Database.identifier
         let target = dialect == .mysql ? MySQL.qualified(snapshot.object) : snapshot.object.qualifiedName
         var saved = 0
         for index in changes.keys.sorted() {
             guard snapshot.rows.indices.contains(index), let change = changes[index] else {
-                throw DatabaseError(message: "找不到要保存的原始行。")
+                throw DatabaseError(message: ui("找不到要保存的原始行。"))
             }
             let original = snapshot.rows[index]
             guard snapshot.columns.indices.allSatisfy({ !snapshot.columns[$0].primary || original[$0] != nil }) else {
-                throw DatabaseError(message: "第 \(index + 1) 行的主键包含 NULL，不能保存。")
+                throw DatabaseError(message: (AppLanguage.english ? "Row \(index + 1) has NULL in its primary key. Cannot save." : "第 \(index + 1) 行的主键包含 NULL，不能保存。"))
             }
             var parameters: [String?] = []
             func bind(_ value: String?) -> String {
@@ -88,11 +88,11 @@ enum TableEditing {
             let action: String
             switch change {
             case .update(let values):
-                guard values.count == original.count else { throw DatabaseError(message: "行的列数已变化。") }
+                guard values.count == original.count else { throw DatabaseError(message: ui("行的列数已变化。")) }
                 let changed = snapshot.changedColumns(row: index, values: values)
                 guard !changed.isEmpty else { continue }
                 guard changed.allSatisfy({ snapshot.canEditCell(row: index, column: $0) }) else {
-                    throw DatabaseError(message: "主键、生成列和二进制列不能在表格中修改。")
+                    throw DatabaseError(message: ui("主键、生成列和二进制列不能在表格中修改。"))
                 }
                 let assignments = changed.map { "\(quote(snapshot.columns[$0].name)) = \(bind(values[$0]))" }
                 action = "UPDATE \(target) SET \(assignments.joined(separator: ", "))"
@@ -119,7 +119,7 @@ enum TableEditing {
             }
             let count = try execute(action + " WHERE " + (keys + predicates).joined(separator: " AND "), parameters)
             guard count == 1 else {
-                throw DatabaseError(message: "第 \(index + 1) 行发生冲突：原始行已变更、删除或不可写。整批保存已撤销，请重新加载。")
+                throw DatabaseError(message: (AppLanguage.english ? "Conflict in row \(index + 1): changed, deleted or not writable. Batch rolled back. Reload the table." : "第 \(index + 1) 行发生冲突：原始行已变更、删除或不可写。整批保存已撤销，请重新加载。"))
             }
             saved += 1
         }
@@ -138,7 +138,7 @@ extension TableEditing {
             let params = Array(repeating: "?", count: keys.count).joined(separator: ", ")
             let clause = keys.isEmpty && !mysql ? "DEFAULT VALUES" : "(\(columns)) VALUES (\(params))"
             guard try execute("INSERT INTO \(target) \(clause)", keys.map { row[$0]?.parameter }) == 1 else {
-                throw DatabaseError(message: "新增行未写入，事务已取消。")
+                throw DatabaseError(message: ui("新增行未写入，事务已取消。"))
             }
         }
         return rows.count

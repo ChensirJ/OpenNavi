@@ -12,6 +12,15 @@ struct DashboardCard: Codable, Identifiable, Equatable {
     var categoryColumn = ""
     var valueColumn = ""
     var aggregate: Aggregate = .sum
+    var aggregateLabel: String {
+        switch aggregate {
+        case .sum: return ui("求和")
+        case .average: return ui("平均")
+        case .count: return ui("计数")
+        case .minimum: return ui("最小值")
+        case .maximum: return ui("最大值")
+        }
+    }
     var filter = ""
     var source: ChartSource?
 }
@@ -80,7 +89,7 @@ final class DashboardState: ObservableObject {
 
     func select(_ dashboard: Dashboard?) { selectedID = dashboard?.id }
     func add() {
-        let dashboard = Dashboard(name: "仪表板 \(dashboards.count + 1)", cards: [DashboardCard()])
+        let dashboard = Dashboard(name: (AppLanguage.english ? "Dashboard \(dashboards.count + 1)" : "仪表板 \(dashboards.count + 1)"), cards: [DashboardCard()])
         dashboards.append(dashboard); selectedID = dashboard.id; persist()
     }
     func addCard() {
@@ -119,7 +128,15 @@ final class DashboardState: ObservableObject {
 
 struct DashboardView: View {
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var model = DashboardState()
+    @StateObject private var model: DashboardState
+
+    init(objects: [DatabaseObject], mysql: Bool, model: @autoclosure @escaping () -> DashboardState = DashboardState(),
+         run: @escaping @MainActor (String) async throws -> QueryResult) {
+        self.objects = objects
+        self.mysql = mysql
+        _model = StateObject(wrappedValue: model())
+        self.run = run
+    }
     @State private var pendingDelete: Dashboard?
     let objects: [DatabaseObject]
     let mysql: Bool
@@ -137,14 +154,26 @@ struct DashboardView: View {
             Divider()
             if model.dashboards.isEmpty {
                 ContentUnavailableView(ui("创建第一个仪表板"), systemImage: "rectangle.3.group",
-                                       description: Text("选择数据表或编写 SQL，组合多个图表卡片。"))
+                                       description: Text(ui("选择数据表或编写 SQL，组合多个图表卡片。")))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 HSplitView {
-                    List(selection: Binding(get: { model.selectedID }, set: { id in model.select(model.dashboards.first { $0.id == id }) })) {
+                    List {
                         Section(ui("我的仪表板")) {
                             ForEach(model.dashboards) { dashboard in
-                                Label(dashboard.name, systemImage: "rectangle.3.group").tag(dashboard.id)
+                                let active = model.selectedID == dashboard.id
+                                Button {
+                                    model.select(dashboard)
+                                } label: {
+                                    Label(dashboard.name, systemImage: "rectangle.3.group")
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(7)
+                                        .background(Color.accentColor.opacity(active ? 0.18 : 0), in: RoundedRectangle(cornerRadius: 6))
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(active ? .isSelected : [])
                             }
                         }
                     }.listStyle(.sidebar).frame(minWidth: 185, idealWidth: 215, maxWidth: 245)
@@ -154,7 +183,7 @@ struct DashboardView: View {
             if !model.message.isEmpty { Text(model.message).foregroundStyle(.red).lineLimit(2).padding(8) }
         }.frame(width: 980, height: 640, alignment: .top)
             .alert(item: $pendingDelete) { board in
-                Alert(title: Text("删除「\(board.name)」和其中的图表？"), primaryButton: .destructive(Text("删除")) {
+                Alert(title: Text((AppLanguage.english ? "Delete “\(board.name)” and all its charts?" : "删除「\(board.name)」和其中的图表？")), primaryButton: .destructive(Text(ui("删除"))) {
                     model.dashboards.removeAll { $0.id == board.id }
                     model.select(model.dashboards.first)
                     model.persist()
@@ -208,7 +237,7 @@ struct DashboardView: View {
             if let result, !DashboardData.points(result, card: card).isEmpty {
                 let points = DashboardData.points(result, card: card)
                 if let peak = points.max(by: { $0.value < $1.value }) {
-                    Text("共 \(points.count) 类 · 最高：\(peak.category)  \(peak.value.formatted())")
+                    Text((AppLanguage.english ? "\(points.count) categories · Highest: \(peak.category)  \(peak.value.formatted())" : "共 \(points.count) 类 · 最高：\(peak.category)  \(peak.value.formatted())"))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Chart(points) { point in
@@ -222,7 +251,7 @@ struct DashboardView: View {
                     }
                 }.chartLegend((card.kind == .donut || card.kind == .pie) ? .visible : .hidden).frame(height: 230)
             } else { ContentUnavailableView(ui("暂无图表数据"), systemImage: "chart.bar.xaxis").frame(height: 230) }
-            Text("\(card.aggregate.rawValue) · \(card.filter.isEmpty ? ui("无筛选") : card.filter)")
+            Text("\(card.aggregateLabel) · \(card.filter.isEmpty ? ui("无筛选") : card.filter)")
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(14).background(.background, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(.quaternary))

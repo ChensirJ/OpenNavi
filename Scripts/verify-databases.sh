@@ -29,6 +29,10 @@ struct LiveSQLEditorSnapshot: View {
     window.contentView = host
     host.frame = bounds
     host.layoutSubtreeIfNeeded()
+    if ProcessInfo.processInfo.environment["OPENNAVI_SECOND_CHECK"] != nil {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.18))
+        host.layoutSubtreeIfNeeded()
+    }
     host.displayIfNeeded()
     guard let bitmap = host.bitmapImageRepForCachingDisplay(in: bounds) else {
         throw DatabaseError(message: "Cannot render \(name)")
@@ -292,14 +296,43 @@ func checkSynchronization(_ engine: String, source: DatabaseObject, target: Data
 @MainActor func checkChart(_ sqlite: Database, directory: URL) async throws {
     _ = try sqlite.run("CREATE TABLE ui_products(id INTEGER PRIMARY KEY, name TEXT, price REAL, note TEXT); INSERT INTO ui_products VALUES (1,'机械键盘',399,NULL),(2,'蓝牙耳机',299,'现货')")
     defer { _ = try? sqlite.run("DROP TABLE ui_products") }
+    _ = try sqlite.run("""
+        CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, region TEXT);
+        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id), month TEXT, sales INTEGER);
+        CREATE TABLE line_items(id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders(id), product_id INTEGER REFERENCES ui_products(id), quantity INTEGER);
+        INSERT INTO orders(month,sales) VALUES ('01',9450),('02',12500),('03',11200),('04',15600),('05',13900),('06',18500);
+        INSERT INTO ui_products VALUES (3,'USB-C Hub',69,'USB 3.2'),(4,'Monitor',329,'27 inch'),(5,'Mouse',59,NULL),(6,'Webcam',89,'1080p');
+        """)
+    defer { _ = try? sqlite.run("DROP TABLE line_items; DROP TABLE orders; DROP TABLE customers") }
+    if AppLanguage.english {
+        _ = try sqlite.run("UPDATE ui_products SET name='Keyboard' WHERE id=1; UPDATE ui_products SET name='Headphones',note='In stock' WHERE id=2")
+    }
+    let objects = try sqlite.objects()
+    let er = try sqlite.erModel(title: "store.sqlite")
+    try capture(ERDiagramView(model: er, onSelectTable: { _ in }), width: 1080, height: 720, directory: directory, name: "er.png")
+    var design = TableDesignerState.newTable(engine: .sqlite, defaultSchema: "main")
+    design.tableName = "inventory"
+    design.columns = [TableDesignColumn(name: "id", dataType: "INTEGER", primaryKey: true, autoIncrement: true),
+                      TableDesignColumn(name: "sku", notNull: true, unique: true),
+                      TableDesignColumn(name: "quantity", dataType: "INTEGER", notNull: true, defaultValue: "0"),
+                      TableDesignColumn(name: "updated_at", defaultValue: "CURRENT_TIMESTAMP")]
+    try capture(TableDesignerView(draft: design, execute: { _ in }), width: 960, height: 650, directory: directory, name: "designer.png")
+    let sales = DashboardCard(title: AppLanguage.english ? "Monthly sales" : "月销售额", sql: "SELECT month, sales FROM orders ORDER BY month", kind: .area)
+    let prices = DashboardCard(title: AppLanguage.english ? "Product prices" : "商品价格", sql: "SELECT name, price FROM ui_products", kind: .horizontal)
+    let dashboard = Dashboard(name: AppLanguage.english ? "Store overview" : "商店概览", cards: [sales, prices])
+    let board = DashboardState()
+    board.dashboards = [dashboard]
+    board.select(dashboard)
+    for card in dashboard.cards { board.results[card.id] = try sqlite.run(card.sql) }
+    try capture(DashboardView(objects: objects, mysql: false, model: board, run: { try sqlite.run($0) }), width: 980, height: 640, directory: directory, name: "dashboard.png")
     let state = TableEditorState(snapshot: try sqlite.editSnapshot(DatabaseObject(schema: "main", name: "ui_products", isView: false)))
-    state.set("无线机械键盘", row: 0, column: 1)
-    state.inserts = [["name": .text("新商品")]]
+    state.set(AppLanguage.english ? "Wireless keyboard" : "无线机械键盘", row: 0, column: 1)
+    state.inserts = [["name": .text(AppLanguage.english ? "Desk lamp" : "新商品")]]
     try capture(TableEditorView(model: state, save: { _ in }), width: 940, height: 580, directory: directory, name: "editor.png")
     let demo = WorkbenchState(profileDefaults: UserDefaults(suiteName: UUID().uuidString)!)
     demo.sqliteOpen = true
     demo.updateConnectionLabel("store.sqlite")
-    demo.objects = [state.snapshot.object]
+    demo.objects = objects
     demo.sql = "SELECT id, name, price, note\nFROM ui_products\nORDER BY price DESC;"
     demo.result = try sqlite.run(demo.sql)
     demo.status = AppLanguage.english ? "Query completed" : "查询完成"
@@ -307,11 +340,45 @@ func checkSynchronization(_ engine: String, source: DatabaseObject, target: Data
     let chart = WorkbenchState()
     let view = LiveResultsSnapshot(model: chart)
     chart.sqliteOpen = true
+    chart.updateConnectionLabel("store.sqlite")
+    chart.result = try sqlite.run(sales.sql)
+    chart.status = demo.status
+    chart.chartKind = .bar
+    chart.resultMode = .chart
+    try capture(view, width: 900, height: 470, directory: directory, name: "chart-results.png")
+    chart.resultMode = .table
     chart.result = try sqlite.run("SELECT * FROM ui_products")
     for width in [712,1120] {
         try capture(view, width: CGFloat(width), height: 350, directory: directory, name: "grid-\(width).png")
     }
-    let chooser = DashboardCardEditor(card: DashboardCard(), objects: [state.snapshot.object], mysql: false, run: { try sqlite.run($0) }, save: { _ in }, remove: {})
+    let filters = Postgres.ColumnFilter(conditions: [
+        .init(column: "price", comparison: .greater, value: "100"),
+        .init(column: "note", comparison: .isNotNull)])
+    try capture(ColumnFilterPanel(draft: .constant(filters), columns: chart.result.columns, busy: false, error: nil, cancel: {}, apply: {}),
+                width: 620, height: 252, directory: directory, name: "filters.png")
+    let historyURL = directory.appendingPathComponent(UUID().uuidString + ".json")
+    defer { try? FileManager.default.removeItem(at: historyURL) }
+    let history = QueryHistoryStore(url: historyURL)
+    for query in [demo.sql, prices.sql, sales.sql] {
+        let start = Date()
+        let data = try sqlite.run(query)
+        history.record(sql: query, connection: "store.sqlite", engine: "SQLite", durationMs: Int(Date().timeIntervalSince(start) * 1000),
+                       rowCount: data.rows.count, succeeded: true, errorMessage: nil)
+    }
+    try capture(QueryHistoryView(store: history, onUseSQL: { _ in }), width: 820, height: 560, directory: directory, name: "history.png")
+    let json = try sqlite.run("SELECT json_object('id',id,'name',name,'price',price,'tags',json_array('featured','hardware')) FROM ui_products WHERE id=1")
+    let cell = CellInspectorPayload(column: "product", rowNumber: 1, value: json.rows[0][0])
+    try capture(CellInspectorView(payload: cell), width: 620, height: 420, directory: directory, name: "json.png")
+    if let port = ProcessInfo.processInfo.environment["OPENNAVI_SCREENSHOT_REDIS_PORT"] {
+        let redis = RedisWorkbenchViewModel(settings: RedisSettings(port: port))
+        redis.connect()
+        guard redis.connected, redis.keys.contains("product:42") else { throw DatabaseError(message: "Missing Redis screenshot fixture") }
+        redis.loadKey("product:42")
+        redis.cliInput = "ZRANGE popular 0 2 WITHSCORES"
+        redis.runCLI()
+        try capture(RedisWorkbenchView(snapshot: redis), width: 1020, height: 680, directory: directory, name: "redis.png")
+    }
+    let chooser = DashboardCardEditor(card: sales, objects: objects, mysql: false, run: { try sqlite.run($0) }, save: { _ in }, remove: {})
     try capture(chooser, width: 590, height: 570, directory: directory, name: "chart-config.png")
     var command = "PING"
     var calls = 0

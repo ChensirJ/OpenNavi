@@ -38,7 +38,7 @@ final class Database {
         let flags = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | (create ? SQLITE_OPEN_CREATE : 0)
         guard sqlite3_open_v2(url.path, &connection, flags, nil) == SQLITE_OK,
               let connection else {
-            let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "无法打开数据库"
+            let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? ui("无法打开数据库")
             sqlite3_close(connection)
             throw DatabaseError(message: message)
         }
@@ -71,7 +71,7 @@ final class Database {
     }
 
     func run(_ sql: String, limit: Int = 1000, byteLimit: Int? = nil, singleReadOnly: Bool = false) throws -> QueryResult {
-        guard !sql.contains("\0") else { throw DatabaseError(message: "SQL 不能包含 NUL 字符。") }
+        guard !sql.contains("\0") else { throw DatabaseError(message: ui("SQL 不能包含 NUL 字符。")) }
         return try sql.withCString { start in
             var cursor: UnsafePointer<CChar>? = start
             var result = QueryResult()
@@ -83,7 +83,7 @@ final class Database {
                 guard let statement else { continue }
                 defer { sqlite3_finalize(statement) }
                 if singleReadOnly, result.statements != 0 || sqlite3_stmt_readonly(statement) == 0 || sqlite3_column_count(statement) == 0 {
-                    throw DatabaseError(message: "批作业 CSV 导出只接受一条返回行的只读查询。")
+                    throw DatabaseError(message: ui("批作业 CSV 导出只接受一条返回行的只读查询。"))
                 }
                 result.statements += 1
                 let count = sqlite3_column_count(statement)
@@ -104,7 +104,7 @@ final class Database {
                                 default: bytes += 32
                                 }
                             }
-                            guard bytes <= byteLimit else { throw DatabaseError(message: "CSV 导出超出结果容量限制，未写入文件。") }
+                            guard bytes <= byteLimit else { throw DatabaseError(message: ui("CSV 导出超出结果容量限制，未写入文件。")) }
                         }
                         result.rows.append((0..<count).map { index -> String? in
                             switch sqlite3_column_type(statement, index) {
@@ -137,9 +137,9 @@ final class Database {
         defer { if sqlite3_get_autocommit(handle) == 0 { _ = try? run("ROLLBACK") } }
         let result = try run(sql, limit: 0)
         guard sqlite3_get_autocommit(handle) != 0 else {
-            throw DatabaseError(message: "SQL 步骤结束时仍有未提交事务，已回滚该事务。")
+            throw DatabaseError(message: ui("SQL 步骤结束时仍有未提交事务，已回滚该事务。"))
         }
-        guard result.statements > 0 else { throw DatabaseError(message: "没有可执行的 SQL 语句。") }
+        guard result.statements > 0 else { throw DatabaseError(message: ui("没有可执行的 SQL 语句。")) }
         return result
     }
 
@@ -189,10 +189,10 @@ final class Database {
     func backup(to url: URL) throws {
         let files = FileManager.default
         guard !files.fileExists(atPath: url.path) else {
-            throw DatabaseError(message: "备份目标已存在，请选择新文件。")
+            throw DatabaseError(message: ui("备份目标已存在，请选择新文件。"))
         }
         guard sqlite3_get_autocommit(handle) != 0 else {
-            throw DatabaseError(message: "请先提交或回滚当前事务，再备份。")
+            throw DatabaseError(message: ui("请先提交或回滚当前事务，再备份。"))
         }
         let staging = url.deletingLastPathComponent().appendingPathComponent(".workbench-\(UUID().uuidString).sqlite")
         defer { try? files.removeItem(at: staging) }
@@ -207,14 +207,14 @@ final class Database {
     }
 
     func editSnapshot(_ object: DatabaseObject) throws -> TableSnapshot {
-        guard !object.isView, object.schema == "main" else { throw DatabaseError(message: "只能编辑主数据库中的表。") }
+        guard !object.isView, object.schema == "main" else { throw DatabaseError(message: ui("只能编辑主数据库中的表。")) }
         let metadata = try run("PRAGMA main.table_xinfo(\(Self.identifier(object.name)));")
         let columns = metadata.rows.compactMap { row -> EditColumn? in
             guard let name = row[1] else { return nil }
             let primary = (Int(row[5] ?? "0") ?? 0) > 0
             return EditColumn(name: name, primary: primary, editable: row[6] == "0", insertable: row[6] == "0", hasInsertPrivilege: true)
         }
-        guard columns.contains(where: \.primary) else { throw DatabaseError(message: "此表没有显式主键，不能编辑。") }
+        guard columns.contains(where: \.primary) else { throw DatabaseError(message: ui("此表没有显式主键，不能编辑。")) }
         let names = columns.map { Self.identifier($0.name) }
         let tokens = names.map(TableEditing.sqliteToken)
         let order = columns.filter(\.primary).map { Self.identifier($0.name) }.joined(separator: ", ")
@@ -236,7 +236,7 @@ final class Database {
     }
 
     private func withWriteTransaction<T>(_ write: () throws -> T) throws -> T {
-        guard sqlite3_get_autocommit(handle) != 0 else { throw DatabaseError(message: "请先结束 SQL 编辑器中的事务。") }
+        guard sqlite3_get_autocommit(handle) != 0 else { throw DatabaseError(message: ui("请先结束 SQL 编辑器中的事务。")) }
         _ = try run("BEGIN IMMEDIATE")
         do {
             let result = try write()
@@ -278,21 +278,21 @@ final class Database {
         let identifier = Self.identifier(table.name)
         let tableType = try run("PRAGMA main.table_list(\(identifier))").rows
         guard table.schema == "main", !table.isView, tableType.contains(where: { $0[0] == "main" && $0[1] == table.name && $0[2] == "table" }) else {
-            throw DatabaseError(message: "数据同步只支持 SQLite 主数据库中的普通表：\(table.name)")
+            throw DatabaseError(message: (AppLanguage.english ? "Sync requires a regular SQLite main table: \(table.name)" : "数据同步只支持 SQLite 主数据库中的普通表：\(table.name)"))
         }
         let fields = try run("PRAGMA main.table_xinfo(\(identifier))", limit: Int.max).rows
-        guard fields.allSatisfy({ $0[6] == "0" }) else { throw DatabaseError(message: "暂不支持包含生成列或隐藏列的表。") }
+        guard fields.allSatisfy({ $0[6] == "0" }) else { throw DatabaseError(message: ui("暂不支持包含生成列或隐藏列的表。")) }
         let columns = fields.compactMap { row -> SyncColumn? in
             guard let name = row[1] else { return nil }
             let key = Int(row[5] ?? "0") ?? 0
             return SyncColumn(name: name, type: (row[2] ?? "").uppercased(), keyPosition: key > 0 ? key : nil)
         }
-        guard columns.contains(where: { $0.keyPosition != nil }) else { throw DatabaseError(message: "表必须有显式主键：\(table.name)") }
+        guard columns.contains(where: { $0.keyPosition != nil }) else { throw DatabaseError(message: (AppLanguage.english ? "Explicit primary key required: \(table.name)" : "表必须有显式主键：\(table.name)")) }
         let indexes = try run("PRAGMA main.index_list(\(identifier))", limit: Int.max).rows
         if let keyIndex = indexes.first(where: { $0[3] == "pk" })?[1] {
             let parts = try run("PRAGMA main.index_xinfo(\(Self.identifier(keyIndex)))", limit: Int.max).rows
             guard parts.filter({ $0[5] == "1" }).allSatisfy({ $0[4]?.uppercased() == "BINARY" }) else {
-                throw DatabaseError(message: "SQLite 同步暂不支持使用非 BINARY 排序规则的主键。")
+                throw DatabaseError(message: ui("SQLite 同步暂不支持使用非 BINARY 排序规则的主键。"))
             }
         }
         return columns
@@ -344,9 +344,9 @@ final class Database {
     }
 
     func synchronize(_ plan: SyncPlan, selected: Set<Int>) throws -> Int {
-        guard plan.engine == .sqlite else { throw DatabaseError(message: "目标引擎与数据比较不一致。") }
+        guard plan.engine == .sqlite else { throw DatabaseError(message: ui("目标引擎与数据比较不一致。")) }
         return try withWriteTransaction {
-            guard try syncColumns(plan.table) == plan.columns else { throw DatabaseError(message: "目标表结构已变化，请重新比较。") }
+            guard try syncColumns(plan.table) == plan.columns else { throw DatabaseError(message: ui("目标表结构已变化，请重新比较。")) }
             let literal = "'" + plan.table.name.replacingOccurrences(of: "'", with: "''") + "'"
             let effects = try run("""
                 SELECT 1 FROM main.sqlite_schema WHERE type = 'trigger' AND tbl_name = \(literal) COLLATE NOCASE
@@ -356,15 +356,15 @@ final class Database {
                   AND (f.on_update IN ('CASCADE','SET NULL','SET DEFAULT') OR f.on_delete IN ('CASCADE','SET NULL','SET DEFAULT'))
                 LIMIT 1
                 """)
-            guard effects.rows.isEmpty else { throw DatabaseError(message: "目标表包含写入触发器或被级联外键引用，无法保证只修改所选行。") }
+            guard effects.rows.isEmpty else { throw DatabaseError(message: ui("目标表包含写入触发器或被级联外键引用，无法保证只修改所选行。")) }
             return try plan.synchronize(selected, execute: executeBound)
         }
     }
 
-    private static var syncSizeError: DatabaseError { DatabaseError(message: "表超过同步上限（10,000 行或 32 MiB 快照），已停止比较。") }
+    private static var syncSizeError: DatabaseError { DatabaseError(message: ui("表超过同步上限（10,000 行或 32 MiB 快照），已停止比较。")) }
 
     func withStructureSnapshot<T>(_ read: () throws -> T) throws -> T {
-        guard sqlite3_get_autocommit(handle) != 0 else { throw DatabaseError(message: "请先结束 SQLite 编辑器中的事务。") }
+        guard sqlite3_get_autocommit(handle) != 0 else { throw DatabaseError(message: ui("请先结束 SQLite 编辑器中的事务。")) }
         _ = try run("BEGIN")
         defer { _ = try? run("ROLLBACK") }
         return try read()
@@ -373,7 +373,7 @@ final class Database {
     func tableDDL(_ object: DatabaseObject) throws -> String {
         let escaped = "'" + object.name.replacingOccurrences(of: "'", with: "''") + "'"
         let rows = try run("SELECT sql FROM main.sqlite_schema WHERE name = \(escaped) AND sql IS NOT NULL").rows
-        guard let mainSQL = rows.first?[0] else { throw DatabaseError(message: "找不到 \(object.label) 的 DDL。") }
+        guard let mainSQL = rows.first?[0] else { throw DatabaseError(message: (AppLanguage.english ? "DDL not found for \(object.label)." : "找不到 \(object.label) 的 DDL。")) }
         var parts = [mainSQL.hasSuffix(";") ? mainSQL : mainSQL + ";"]
         if !object.isView {
             let indexes = try run("SELECT sql FROM main.sqlite_schema WHERE type = 'index' AND tbl_name = \(escaped) AND sql IS NOT NULL ORDER BY name").rows
@@ -395,7 +395,7 @@ enum CSV {
               Set(fields.map { caseInsensitive ? $0.lowercased() : $0 }).count == fields.count,
               fields.allSatisfy({ !$0.isEmpty && !$0.contains("\0") }),
               rows.dropFirst().allSatisfy({ $0.count == fields.count }) else {
-            throw DatabaseError(message: "CSV 必须有唯一的非空列名，每一行的字段数必须与表头一致。")
+            throw DatabaseError(message: ui("CSV 必须有唯一的非空列名，每一行的字段数必须与表头一致。"))
         }
         return fields
     }
@@ -439,10 +439,10 @@ enum CSV {
                 field.append(character)
                 pending = true
             } else {
-                throw DatabaseError(message: "CSV 包含无效的引号。")
+                throw DatabaseError(message: ui("CSV 包含无效的引号。"))
             }
         }
-        guard state != .quoted else { throw DatabaseError(message: "CSV 有未闭合的引号。") }
+        guard state != .quoted else { throw DatabaseError(message: ui("CSV 有未闭合的引号。")) }
         if pending { rows.append(row + [field]) }
         return rows
     }
@@ -452,7 +452,7 @@ extension Database: SQLDumpDriver {
     func streamInserts(_ object: DatabaseObject, emit: (String) throws -> Void) throws -> Int {
         let info = try run("PRAGMA main.table_xinfo(\(Self.identifier(object.name)))", limit: 32768)
         let columns = info.rows.filter { $0[6] == "0" }.compactMap { $0[1] }.map(Self.identifier).joined(separator: ", ")
-        guard !columns.isEmpty, !info.truncated else { throw DatabaseError(message: "无法读取完整列定义。") }
+        guard !columns.isEmpty, !info.truncated else { throw DatabaseError(message: ui("无法读取完整列定义。")) }
         var statement: OpaquePointer?
         let query = "SELECT \(columns) FROM \(object.qualifiedName)"
         guard sqlite3_prepare_v2(handle, query, -1, &statement, nil) == SQLITE_OK else { throw error }

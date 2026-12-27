@@ -61,7 +61,7 @@ final class RedisClient {
 
     init(settings: RedisSettings) throws {
         guard let portNum = UInt16(settings.port), portNum > 0, !settings.host.isEmpty else {
-            throw DatabaseError(message: "请填写有效的 Redis 主机与端口。")
+            throw DatabaseError(message: ui("请填写有效的 Redis 主机与端口。"))
         }
         var targetHost = settings.host
         var targetPort = portNum
@@ -101,7 +101,7 @@ final class RedisClient {
         var res: UnsafeMutablePointer<addrinfo>?
         let status = getaddrinfo(host, String(port), &hints, &res)
         guard status == 0, let first = res else {
-            throw DatabaseError(message: "无法解析 Redis 主机：\(host)")
+            throw DatabaseError(message: (AppLanguage.english ? "Cannot resolve Redis host: \(host)" : "无法解析 Redis 主机：\(host)"))
         }
         defer { freeaddrinfo(res) }
 
@@ -121,12 +121,12 @@ final class RedisClient {
             }
             cursor = info.pointee.ai_next
         }
-        throw DatabaseError(message: "连接 Redis 失败：\(String(cString: strerror(lastErrno)))")
+        throw DatabaseError(message: (AppLanguage.english ? "Redis connection failed: \(String(cString: strerror(lastErrno)))" : "连接 Redis 失败：\(String(cString: strerror(lastErrno)))"))
     }
 
     @discardableResult
     func command(_ args: [String]) throws -> RESPValue {
-        guard fd >= 0 else { throw DatabaseError(message: "Redis 连接已断开。") }
+        guard fd >= 0 else { throw DatabaseError(message: ui("Redis 连接已断开。")) }
         var payload = "*\(args.count)\r\n"
         for arg in args {
             let bytes = arg.utf8.count
@@ -135,7 +135,7 @@ final class RedisClient {
         try writeAll(Data(payload.utf8))
         let response = try readValue()
         if case .error(let msg) = response {
-            throw DatabaseError(message: "Redis 错误：\(msg)")
+            throw DatabaseError(message: (AppLanguage.english ? "Redis error: \(msg)" : "Redis 错误：\(msg)"))
         }
         return response
     }
@@ -146,7 +146,7 @@ final class RedisClient {
             var sent = 0
             while sent < data.count {
                 let n = Darwin.send(fd, base.advanced(by: sent), data.count - sent, 0)
-                if n <= 0 { throw DatabaseError(message: "写入 Redis 网络流失败。") }
+                if n <= 0 { throw DatabaseError(message: ui("写入 Redis 网络流失败。")) }
                 sent += n
             }
         }
@@ -156,7 +156,7 @@ final class RedisClient {
         var chunk = [UInt8](repeating: 0, count: 8192)
         while buffer.count < minBytes {
             let n = Darwin.recv(fd, &chunk, chunk.count, 0)
-            if n <= 0 { throw DatabaseError(message: "Redis 连接已关闭或读取超时。") }
+            if n <= 0 { throw DatabaseError(message: ui("Redis 连接已关闭或读取超时。")) }
             buffer.append(contentsOf: chunk[0..<n])
         }
     }
@@ -181,7 +181,7 @@ final class RedisClient {
 
     private func readValue() throws -> RESPValue {
         let line = try readLine()
-        guard let prefix = line.first else { throw DatabaseError(message: "无效的 Redis 响应。") }
+        guard let prefix = line.first else { throw DatabaseError(message: ui("无效的 Redis 响应。")) }
         let body = String(line.dropFirst())
         switch prefix {
         case "+": return .simpleString(body)

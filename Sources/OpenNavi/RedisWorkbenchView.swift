@@ -26,7 +26,7 @@ final class RedisWorkbenchViewModel: ObservableObject {
     @Published var newKeyValue = ""
 
     @Published var cliInput = ""
-    @Published var cliOutput = "输入任意 Redis 命令（例如 PING、INFO server、SET k v、GET k）后按回车执行。"
+    @Published var cliOutput = ui("输入任意 Redis 命令（例如 PING、INFO server、SET k v、GET k）后按回车执行。")
     @Published var status = ui("未连接 Redis")
     @Published var errorMessage: String?
 
@@ -44,7 +44,7 @@ final class RedisWorkbenchViewModel: ObservableObject {
             client?.close()
             client = conn
             connected = true
-            status = "已连接 \(settings.label)"
+            status = (AppLanguage.english ? "Connected to \(settings.label)" : "已连接 \(settings.label)")
             refreshKeys()
         } catch {
             errorMessage = error.localizedDescription
@@ -79,7 +79,7 @@ final class RedisWorkbenchViewModel: ObservableObject {
         do {
             dbSize = try client.dbSize()
             keys = try client.scanKeys(pattern: searchPattern, limit: 500)
-            status = "DB \(settings.database) · 共 \(dbSize) 个 Key（显示 \(keys.count) 个）"
+            status = (AppLanguage.english ? "DB \(settings.database) · \(dbSize) keys (\(keys.count) shown)" : "DB \(settings.database) · 共 \(dbSize) 个 Key（显示 \(keys.count) 个）")
             if let sel = selectedKey, keys.contains(sel) {
                 loadKey(sel)
             }
@@ -113,7 +113,7 @@ final class RedisWorkbenchViewModel: ObservableObject {
         guard let client, let key = selectedKey else { return }
         do {
             try client.set(key, value: stringValue, ttlSeconds: keyTTL > 0 ? keyTTL : nil)
-            status = "已保存 Key「\(key)」。"
+            status = (AppLanguage.english ? "Saved key “\(key)”." : "已保存 Key「\(key)」。")
         } catch { errorMessage = error.localizedDescription }
     }
 
@@ -124,11 +124,11 @@ final class RedisWorkbenchViewModel: ObservableObject {
             if trimmed.isEmpty || trimmed == "-1" {
                 try client.persist(key)
                 keyTTL = -1
-                status = "已将「\(key)」设为永不过期。"
+                status = (AppLanguage.english ? "“\(key)” will not expire." : "已将「\(key)」设为永不过期。")
             } else if let sec = Int64(trimmed), sec > 0 {
                 try client.expire(key, seconds: sec)
                 keyTTL = sec
-                status = "已更新「\(key)」TTL 为 \(sec)s。"
+                status = (AppLanguage.english ? "Updated “\(key)” TTL to \(sec)s." : "已更新「\(key)」TTL 为 \(sec)s。")
             }
         } catch { errorMessage = error.localizedDescription }
     }
@@ -139,7 +139,7 @@ final class RedisWorkbenchViewModel: ObservableObject {
             try client.delete(key)
             selectedKey = nil
             refreshKeys()
-            status = "已删除 Key「\(key)」。"
+            status = (AppLanguage.english ? "Deleted key “\(key)”." : "已删除 Key「\(key)」。")
         } catch { errorMessage = error.localizedDescription }
     }
 
@@ -205,6 +205,13 @@ struct RedisWorkbenchView: View {
     @StateObject private var vm: RedisWorkbenchViewModel
     private let autoConnect: Bool
 
+    #if WORKBENCH_DATABASE_TEST
+    init(snapshot: RedisWorkbenchViewModel) {
+        _vm = StateObject(wrappedValue: snapshot)
+        autoConnect = false
+    }
+    #endif
+
     init(initialSettings: RedisSettings = RedisSettings(), autoConnect: Bool = false) {
         _vm = StateObject(wrappedValue: RedisWorkbenchViewModel(settings: initialSettings))
         self.autoConnect = autoConnect
@@ -226,7 +233,7 @@ struct RedisWorkbenchView: View {
                 }
             } else {
                 ContentUnavailableView(ui("连接到 Redis 服务器"), systemImage: "bolt.horizontal.circle",
-                                       description: Text("输入主机、端口和密码后点击「连接」即可浏览 Key、编辑数据并执行 Redis CLI 命令。"))
+                                       description: Text(ui("输入主机、端口和密码后点击「连接」即可浏览 Key、编辑数据并执行 Redis CLI 命令。")))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Divider()
@@ -253,7 +260,7 @@ struct RedisWorkbenchView: View {
             Label("Redis", systemImage: "bolt.horizontal.circle.fill").font(.headline).foregroundStyle(.red)
             TextField(ui("主机"), text: $vm.settings.host).textFieldStyle(.roundedBorder).frame(width: 125)
             TextField(ui("端口"), text: $vm.settings.port).textFieldStyle(.roundedBorder).frame(width: 65)
-            SecureField(ui("密码（可选）"), text: $vm.settings.password).textFieldStyle(.roundedBorder).frame(width: 110)
+            SecureField(ui("密码（可选）"), text: $vm.settings.password).textFieldStyle(.roundedBorder).frame(width: AppLanguage.english ? 150 : 110)
             Picker("DB", selection: Binding(get: { vm.settings.database }, set: { vm.switchDatabase($0) })) {
                 ForEach(0..<16, id: \.self) { db in Text("DB \(db)").tag(db) }
             }.labelsHidden().frame(width: 78)
@@ -371,7 +378,7 @@ struct RedisWorkbenchView: View {
                         }
                     }
                 default:
-                    Text("暂不支持可视化编辑的类型：\(vm.keyType)").foregroundStyle(.secondary)
+                    Text((AppLanguage.english ? "No visual editor for type: \(vm.keyType)" : "暂不支持可视化编辑的类型：\(vm.keyType)")).foregroundStyle(.secondary)
                 }
             }.padding(14)
         } else {

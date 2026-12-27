@@ -97,7 +97,7 @@ struct DashboardCardEditor: View {
                 TextField(ui("筛选文本"), text: $card.filter, prompt: Text(ui("可选")))
             }
             if guided {
-                Text(error.isEmpty ? "数据库按分类聚合，最多显示 100 类" : error).foregroundStyle(.secondary)
+                Text(error.isEmpty ? ui("数据库按分类聚合，最多显示 100 类") : error).foregroundStyle(.secondary)
                 Text(source?.query(mysql: mysql, aggregate: card.aggregate) ?? "").textSelection(.enabled).font(.body.monospaced())
             } else {
                 TextEditor(text: $card.sql).font(.body.monospaced()).frame(minHeight: 125)

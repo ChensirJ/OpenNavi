@@ -49,7 +49,7 @@ struct StructureReviewView: View {
                     Text(model.script).font(.system(.body, design: .monospaced)).textSelection(.enabled).padding(12)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                 }.background(.background, in: RoundedRectangle(cornerRadius: 8))
-                Text("脚本未执行。删除、类型修改和依赖对象变更可能影响现有数据，请在目标库上审阅后运行。")
+                Text(ui("脚本未执行。删除、类型修改和依赖对象变更可能影响现有数据，请在目标库上审阅后运行。"))
                     .font(.caption).foregroundStyle(.secondary)
             } else {
                 HSplitView {
@@ -58,7 +58,7 @@ struct StructureReviewView: View {
                             HStack {
                                 Toggle("", isOn: Binding(get: { model.selection.contains(change.id) }, set: { model.toggle(change.id, selected: $0) }))
                                     .toggleStyle(.checkbox).labelsHidden().disabled(change.steps.isEmpty)
-                                    .accessibilityLabel("选择 \(change.title)")
+                                    .accessibilityLabel((AppLanguage.english ? "Select \(change.title)" : "选择 \(change.title)"))
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(change.title).lineLimit(1)
                                     Text(change.table).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -84,7 +84,7 @@ struct StructureReviewView: View {
             HStack {
                 Button(ui("关闭")) { dismiss() }
                 if !model.missingTables.isEmpty {
-                    Text("还需选择新增表：\(model.missingTables.joined(separator: "、"))")
+                    Text((AppLanguage.english ? "Also select new tables: \(model.missingTables.joined(separator: "、"))" : "还需选择新增表：\(model.missingTables.joined(separator: "、"))"))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 } else {
                     Text(model.status).font(.caption).foregroundStyle(.secondary)
@@ -99,7 +99,7 @@ struct StructureReviewView: View {
                     }
                     Button(ui("导出 SQL…")) { export() }.buttonStyle(.borderedProminent)
                 } else if !model.changes.isEmpty {
-                    Text("\(model.changes.count) 项差异 · 已选 \(model.selection.count) 项")
+                    Text((AppLanguage.english ? "\(model.changes.count) differences · \(model.selection.count) selected" : "\(model.changes.count) 项差异 · 已选 \(model.selection.count) 项"))
                         .font(.caption).foregroundStyle(.secondary)
                     Button(ui("预览所选 DDL")) { model.showingDDL = true }.buttonStyle(.borderedProminent)
                         .disabled(model.selection.isEmpty || !model.missingTables.isEmpty)
@@ -129,7 +129,7 @@ struct StructureReviewView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try model.script.write(to: url, atomically: true, encoding: .utf8)
-            model.status = "已导出 \(url.lastPathComponent)"
+            model.status = (AppLanguage.english ? "Exported \(url.lastPathComponent)" : "已导出 \(url.lastPathComponent)")
         } catch { model.status = error.localizedDescription }
     }
 }

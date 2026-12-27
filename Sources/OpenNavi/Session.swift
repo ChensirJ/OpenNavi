@@ -59,7 +59,7 @@ actor Session {
         let probe = try Postgres(settings: settings)
         let result = try probe.run("SELECT current_database(), current_user")
         guard let row = result.rows.first, let database = row[0], let user = row[1] else {
-            throw DatabaseError(message: "无法读取 PostgreSQL 连接信息。")
+            throw DatabaseError(message: ui("无法读取 PostgreSQL 连接信息。"))
         }
         return "\(database) · \(user)"
     }
@@ -86,7 +86,7 @@ actor Session {
     }
 
     func tablePage(_ table: DatabaseObject, page: Int, size: Int, cursor: Postgres.PageCursor? = nil, filter: String = "", sort: [Postgres.PageSort] = [], columnFilter: Postgres.ColumnFilter = Postgres.ColumnFilter()) throws -> (result: QueryResult, paged: Bool, hasPrevious: Bool, gridColumns: [EditColumn]) {
-        guard let connection else { throw DatabaseError(message: "请先打开数据库。") }
+        guard let connection else { throw DatabaseError(message: ui("请先打开数据库。")) }
         let keys: [String]
         let read: (String, Int) throws -> QueryResult
         switch connection {
@@ -118,11 +118,11 @@ actor Session {
             let fields = try db.editColumns(table)
             guard fields.map(\.name) == names, row.count == fields.count, fields.indices.contains(column),
                   fields[column].editable, fields.contains(where: \.primary) else {
-                throw DatabaseError(message: "列定义已变化，请刷新表。")
+                throw DatabaseError(message: ui("列定义已变化，请刷新表。"))
             }
             return TableSnapshot(object: table, columns: fields, rows: [row], sqliteTokens: nil, truncated: false)
         }
-        guard case .postgres(let database) = connection else { throw DatabaseError(message: "请先连接 PostgreSQL。") }
+        guard case .postgres(let database) = connection else { throw DatabaseError(message: ui("请先连接 PostgreSQL。")) }
         return try database.gridEditSnapshot(table, names: names, row: row, column: column)
     }
 
@@ -132,7 +132,7 @@ actor Session {
             let snapshot = updates?.0 ?? TableSnapshot(object: draft.table, columns: draft.columns, rows: [], sqliteTokens: nil, truncated: false)
             return try db.saveEdits(updates?.1 ?? [:], snapshot: snapshot, inserts: draft.inserts)
         }
-        guard case .postgres(let database) = connection else { throw DatabaseError(message: "请先连接 PostgreSQL。") }
+        guard case .postgres(let database) = connection else { throw DatabaseError(message: ui("请先连接 PostgreSQL。")) }
         return try database.saveGridBatch(draft.table, updates: draft.transactionUpdates(), inserts: draft.inserts)
     }
 
@@ -141,7 +141,7 @@ actor Session {
         case .sqlite(let database): return try database.run(sql)
         case .postgres(let database): return try database.run(sql)
         case .mysql(let database): return try database.run(sql)
-        case nil: throw DatabaseError(message: "请先打开数据库。")
+        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
         }
     }
 
@@ -164,7 +164,7 @@ actor Session {
         case .postgres(let database): return try database.describe(object)
         case .mysql(let database): return try database.run("DESCRIBE \(object.qualifiedName)")
         
-        case nil: throw DatabaseError(message: "请先打开数据库。")
+        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
         }
     }
 
@@ -173,7 +173,7 @@ actor Session {
         case .sqlite(let database): return try database.editSnapshot(object)
         case .postgres(let database): return try database.editSnapshot(object)
         case .mysql(let database): return try database.editSnapshot(object)
-        case nil: throw DatabaseError(message: "请先打开数据库。")
+        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
         }
     }
 
@@ -182,7 +182,7 @@ actor Session {
         case .sqlite(let database): return try database.saveEdits(changes, snapshot: snapshot, inserts: inserts)
         case .postgres(let database): return try database.saveGridBatch(snapshot.object, updates: (snapshot, changes), inserts: inserts)
         case .mysql(let database): return try database.saveEdits(changes, snapshot: snapshot, inserts: inserts)
-        case nil: throw DatabaseError(message: "请先打开数据库。")
+        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
         }
     }
 
@@ -196,25 +196,25 @@ actor Session {
     }
 
     func backupSQLite(to url: URL) throws {
-        guard case .sqlite(let database) = connection else { throw DatabaseError(message: "请先打开 SQLite 数据库。") }
+        guard case .sqlite(let database) = connection else { throw DatabaseError(message: ui("请先打开 SQLite 数据库。")) }
         try database.backup(to: url)
     }
 
     func compareSQLite(target url: URL) throws -> [StructureChange] {
-        guard case .sqlite(let source) = connection else { throw DatabaseError(message: "请先打开作为源的 SQLite 数据库。") }
+        guard case .sqlite(let source) = connection else { throw DatabaseError(message: ui("请先打开作为源的 SQLite 数据库。")) }
         let target = try Database(url: url, readOnly: true)
         return try StructureComparison.compare(source: source.structureSnapshot(), target: target.structureSnapshot())
     }
 
     func comparePostgres(sourceSchema: String, target settings: PostgresSettings, targetSchema: String) throws -> [StructureChange] {
-        guard case .postgres(let source) = connection else { throw DatabaseError(message: "请先连接作为源的 PostgreSQL 数据库。") }
+        guard case .postgres(let source) = connection else { throw DatabaseError(message: ui("请先连接作为源的 PostgreSQL 数据库。")) }
         let target = try Postgres(settings: settings)
         return try StructureComparison.compare(source: source.structureSnapshot(schema: sourceSchema),
                                                target: target.structureSnapshot(schema: targetSchema))
     }
 
     func compareSQLiteData(sourceTable: DatabaseObject, target url: URL) throws -> SyncPlan {
-        guard case .sqlite(let source) = connection else { throw DatabaseError(message: "请先打开源 SQLite 数据库。") }
+        guard case .sqlite(let source) = connection else { throw DatabaseError(message: ui("请先打开源 SQLite 数据库。")) }
         pendingSync = nil
         let target = try Database(url: url)
         let plan = try SyncPlan.compare(source.dataSnapshot(sourceTable), target.dataSnapshot(sourceTable))
@@ -223,7 +223,7 @@ actor Session {
     }
 
     func comparePostgresData(sourceTable: DatabaseObject, target settings: PostgresSettings, targetSchema: String, targetTable: String) throws -> SyncPlan {
-        guard case .postgres(let source) = connection else { throw DatabaseError(message: "请先连接源 PostgreSQL 数据库。") }
+        guard case .postgres(let source) = connection else { throw DatabaseError(message: ui("请先连接源 PostgreSQL 数据库。")) }
         pendingSync = nil
         let target = try Postgres(settings: settings)
         let destination = DatabaseObject(schema: targetSchema, name: targetTable, isView: false)
@@ -233,7 +233,7 @@ actor Session {
     }
 
     func applySync(_ id: UUID, selected: Set<Int>) throws -> Int {
-        guard let pendingSync, pendingSync.plan.id == id else { throw DatabaseError(message: "数据比较已失效，请重新比较。") }
+        guard let pendingSync, pendingSync.plan.id == id else { throw DatabaseError(message: ui("数据比较已失效，请重新比较。")) }
         // Release the target on both commit and failure. A stale preview cannot be submitted again.
         defer { self.pendingSync = nil }
         switch pendingSync.target {
@@ -248,13 +248,13 @@ actor Session {
     }
 
     func runBatch(_ id: UUID) throws -> BatchRun {
-        guard let batchSource else { throw DatabaseError(message: "请打开作业绑定的数据库。") }
+        guard let batchSource else { throw DatabaseError(message: ui("请打开作业绑定的数据库。")) }
         return try BatchRunner.run(id, on: batchSource.destination, store: .shared, connect: batchSource.connect)
     }
 
     func authorizeScheduledBatch(_ job: BatchJob) throws {
         guard case .postgres(let settings) = batchSource, BatchDestination(postgres: settings) == job.destination else {
-            throw DatabaseError(message: "请先用密码打开此 PostgreSQL 作业绑定的连接。")
+            throw DatabaseError(message: ui("请先用密码打开此 PostgreSQL 作业绑定的连接。"))
         }
         try SchedulerKeychain().save(settings.password, for: job)
     }
@@ -265,7 +265,7 @@ actor Session {
         case .sqlite(let database): return try database.importRows(rows, into: object.name)
         case .postgres(let database): return try database.importRows(rows, into: object)
         case .mysql(let database): return try database.importRows(rows, into: object)
-        case nil: throw DatabaseError(message: "请先打开数据库。")
+        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
         }
     }
 
@@ -274,7 +274,7 @@ actor Session {
         case .sqlite(let database): return try database.tableDDL(object)
         case .postgres(let database): return try database.tableDDL(object)
         case .mysql(let database): return try database.tableDDL(object)
-        case nil: throw DatabaseError(message: "请先打开数据库。")
+        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
         }
     }
 
@@ -283,7 +283,7 @@ actor Session {
         case .sqlite(let database): return try database.erModel(title: title)
         case .postgres(let database): return try database.erModel(title: title)
         case .mysql(let database): return try database.erModel(title: title)
-        case nil: throw DatabaseError(message: "请先打开数据库。")
+        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
         }
     }
 
@@ -300,7 +300,7 @@ actor Session {
             let schema = object.schema ?? "public"
             let snapshot = try database.structureSnapshot(schema: schema)
             guard let table = snapshot.tables.first(where: { $0.name == object.name }) else {
-                throw DatabaseError(message: "无法读取表结构：\(object.label)")
+                throw DatabaseError(message: (AppLanguage.english ? "Cannot read schema: \(object.label)" : "无法读取表结构：\(object.label)"))
             }
             let pkSet = Set(table.primaryKey?.columns ?? [])
             return table.columns.map { col in
@@ -318,19 +318,19 @@ actor Session {
                                          autoIncrement: row[5]?.localizedCaseInsensitiveContains("auto_increment") == true,
                                          unique: row[3] == "UNI", defaultValue: row[4] ?? "")
             }
-        case nil: throw DatabaseError(message: "请先打开数据库。")
+        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
         }
     }
 
     func explain(_ sql: String) throws -> QueryResult {
         let trimmed = sql.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw DatabaseError(message: "请输入要分析的 SQL。") }
+        guard !trimmed.isEmpty else { throw DatabaseError(message: ui("请输入要分析的 SQL。")) }
         let explainSQL: String
         switch connection {
         case .sqlite: explainSQL = "EXPLAIN QUERY PLAN \(trimmed)"
         case .postgres: explainSQL = "EXPLAIN (FORMAT TEXT) \(trimmed)"
         case .mysql: explainSQL = "EXPLAIN \(trimmed)"
-        case nil: throw DatabaseError(message: "请先打开数据库。")
+        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
         }
         return try run(explainSQL)
     }
@@ -340,14 +340,14 @@ actor Session {
         case .sqlite(let db): return db
         case .postgres(let db): return db
         case .mysql(let db): return db
-        case nil: throw DatabaseError(message: "请先打开数据库。")
+        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
         }
     }
 
     func dumpSQL(objects: [DatabaseObject], includeData: Bool = true, to url: URL) throws -> Int {
         if case .sqlite(let source) = batchSource,
            source == url.standardizedFileURL.resolvingSymlinksInPath() {
-            throw DatabaseError(message: "不能覆盖当前数据库。")
+            throw DatabaseError(message: ui("不能覆盖当前数据库。"))
         }
         return try SQLDump.write(try dumpDriver(), objects, includeData, to: url)
     }
@@ -389,7 +389,7 @@ actor Session {
         case .sqlite(let db): return try db.serverMonitorSnapshot(title: title)
         case .postgres(let db): return try db.serverMonitorSnapshot(title: title)
         case .mysql(let db): return try db.serverMonitorSnapshot(title: title)
-        case nil: throw DatabaseError(message: "请先打开数据库。")
+        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
         }
     }
 
@@ -397,26 +397,26 @@ actor Session {
         switch connection {
         case .postgres(let db): try db.cancelBackend(pid: id, terminate: terminate)
         case .mysql(let db): try db.killProcess(id: id, queryOnly: !terminate)
-        case .sqlite, nil: throw DatabaseError(message: "当前引擎不支持终止进程。")
+        case .sqlite, nil: throw DatabaseError(message: ui("当前引擎不支持终止进程。"))
         }
     }
 
     func sqliteMaintain(_ sql: String) throws -> String {
-        guard case .sqlite(let db) = connection else { throw DatabaseError(message: "仅支持 SQLite 维护操作。") }
+        guard case .sqlite(let db) = connection else { throw DatabaseError(message: ui("仅支持 SQLite 维护操作。")) }
         let res = try db.run(sql)
         if let first = res.rows.first?[0] { return "\(sql)：\(first)" }
-        return "\(sql) 执行完成。"
+        return (AppLanguage.english ? "\(sql) completed." : "\(sql) 执行完成。")
     }
 
     func compareMySQL(sourceSchema: String, target settings: MySQLSettings, targetSchema: String) throws -> [StructureChange] {
-        guard case .mysql(let source) = connection else { throw DatabaseError(message: "请先连接作为源的 MySQL 数据库。") }
+        guard case .mysql(let source) = connection else { throw DatabaseError(message: ui("请先连接作为源的 MySQL 数据库。")) }
         let target = try MySQL(settings: settings)
         return try StructureComparison.compare(source: source.structureSnapshot(schema: sourceSchema),
                                                target: target.structureSnapshot(schema: targetSchema))
     }
 
     func compareMySQLData(sourceTable: DatabaseObject, target settings: MySQLSettings, targetSchema: String, targetTable: String) throws -> SyncPlan {
-        guard case .mysql(let source) = connection else { throw DatabaseError(message: "请先连接源 MySQL 数据库。") }
+        guard case .mysql(let source) = connection else { throw DatabaseError(message: ui("请先连接源 MySQL 数据库。")) }
         pendingSync = nil
         let target = try MySQL(settings: settings)
         let destination = DatabaseObject(schema: targetSchema, name: targetTable, isView: false)
@@ -438,7 +438,7 @@ actor Session {
         case .sqlite(let db): return try db.run("SELECT * FROM \(table.qualifiedName) LIMIT \(limit + 1)", limit: limit, byteLimit: SyncSnapshot.byteLimit)
         case .postgres(let db): return try db.run("SELECT * FROM \(table.qualifiedName) LIMIT \(limit + 1)", limit: limit, byteLimit: SyncSnapshot.byteLimit)
         case .mysql(let db): return try db.run("SELECT * FROM \(MySQL.qualified(table)) LIMIT \(limit + 1)", limit: limit)
-        case nil: throw DatabaseError(message: "请先打开数据库。")
+        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
         }
     }
 }

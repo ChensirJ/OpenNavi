@@ -28,7 +28,7 @@ struct ColumnFilterPanel: View {
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
                 Button(ui("取消"), action: cancel).keyboardShortcut(.cancelAction)
-                WorkbenchActionButton(id: "column-filter.apply", title: "应用条件", defaultAction: true, action: apply)
+                WorkbenchActionButton(id: "column-filter.apply", title: ui("应用条件"), defaultAction: true, action: apply)
             }
         }
         .disabled(busy)
@@ -50,16 +50,16 @@ private struct FilterGroupEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Label(depth == 1 ? "组合" : "条件组", systemImage: "rectangle.3.group")
+                Label(depth == 1 ? ui("组合") : ui("条件组"), systemImage: "rectangle.3.group")
                 Picker(ui("组合方式"), selection: $group.match) {
                     ForEach(Postgres.ColumnFilter.Match.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }
                 }.labelsHidden().fixedSize()
                 Spacer()
-                WorkbenchActionButton(id: "column-filter.condition.add.\(group.id)", title: "添加条件", enabled: canAdd && !columns.isEmpty) {
+                WorkbenchActionButton(id: "column-filter.condition.add.\(group.id)", title: ui("添加条件"), enabled: canAdd && !columns.isEmpty) {
                     if let column = columns.first { group.conditions.append(.init(column: column)) }
                 }
                 if depth < Postgres.ColumnFilter.maximumDepth {
-                    WorkbenchActionButton(id: "column-filter.group.add.\(group.id)", title: "添加条件组", enabled: canAdd && !columns.isEmpty) {
+                    WorkbenchActionButton(id: "column-filter.group.add.\(group.id)", title: ui("添加条件组"), enabled: canAdd && !columns.isEmpty) {
                         group.groups.append(Postgres.ColumnFilter())
                     }
                 }

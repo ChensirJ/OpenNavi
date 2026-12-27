@@ -25,7 +25,7 @@ final class CSVInput {
     func next() throws -> [String]? {
         try Task.checkCancellation()
         guard let row = try nextRecord() else { return nil }
-        guard row.count == width else { throw DatabaseError(message: "CSV 第 \(count + 2) 条记录与表头列数不符。") }
+        guard row.count == width else { throw DatabaseError(message: (AppLanguage.english ? "CSV record \(count + 2) has a different column count than the header." : "CSV 第 \(count + 2) 条记录与表头列数不符。")) }
         count += 1
         return row
     }
@@ -50,7 +50,7 @@ private final class CSVReader {
     private func refill() throws {
         chunk = try file.read(upToCount: 65536) ?? Data()
         if let limit = remaining {
-            guard chunk.count <= limit else { throw DatabaseError(message: "批作业 CSV 导入超过 64 MiB。") }
+            guard chunk.count <= limit else { throw DatabaseError(message: ui("批作业 CSV 导入超过 64 MiB。")) }
             remaining = limit - chunk.count
         }
         index = 0
@@ -64,9 +64,9 @@ private final class CSVReader {
         var size = 0
         func finish() throws {
             guard let field = String(bytes: bytes, encoding: .utf8) else {
-                throw DatabaseError(message: "CSV 导入要求 UTF-8 文件。")
+                throw DatabaseError(message: ui("CSV 导入要求 UTF-8 文件。"))
             }
-            guard fields.count < 32768 else { throw DatabaseError(message: "CSV 列数过多。") }
+            guard fields.count < 32768 else { throw DatabaseError(message: ui("CSV 列数过多。")) }
             fields.append(field)
             bytes.removeAll(keepingCapacity: true)
             state = .plain
@@ -75,7 +75,7 @@ private final class CSVReader {
             if index == chunk.count {
                 try refill()
                 if chunk.isEmpty {
-                    guard state != .quoted else { throw DatabaseError(message: "CSV 有未闭合的引号。") }
+                    guard state != .quoted else { throw DatabaseError(message: ui("CSV 有未闭合的引号。")) }
                     if size == 0 { return nil }
                     try finish()
                     return fields
@@ -88,7 +88,7 @@ private final class CSVReader {
                 if byte == 10 { continue }
             }
             size += 1
-            guard size <= 32 * 1024 * 1024 else { throw DatabaseError(message: "CSV 单条记录超过 32 MiB。") }
+            guard size <= 32 * 1024 * 1024 else { throw DatabaseError(message: ui("CSV 单条记录超过 32 MiB。")) }
             if state == .quoted {
                 if byte == 34 { state = .closed } else { bytes.append(byte) }
             } else if byte == 34 && state == .closed {
@@ -104,7 +104,7 @@ private final class CSVReader {
                 state = .quoted
             } else if byte != 34 && state == .plain {
                 bytes.append(byte)
-            } else { throw DatabaseError(message: "CSV 包含无效的引号。") }
+            } else { throw DatabaseError(message: ui("CSV 包含无效的引号。")) }
         }
     }
 }

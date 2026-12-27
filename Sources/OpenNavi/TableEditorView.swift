@@ -38,7 +38,7 @@ final class TableEditorState: ObservableObject, Identifiable {
         error = nil
         defer { saving = false }
         do { try await save(changes) }
-        catch { self.error = "未能保存，修改仍保留在编辑器中。\n\(error.localizedDescription)" }
+        catch { self.error = (AppLanguage.english ? "Save failed. Edits retained.\n\(error.localizedDescription)" : "未能保存，修改仍保留在编辑器中。\n\(error.localizedDescription)") }
     }
 }
 
@@ -57,7 +57,7 @@ struct TableEditorView: View {
                         .disabled(model.saving || !model.snapshot.columns.contains(where: \.insertable))
                 }
             }
-            Text(model.snapshot.truncated ? ui("按主键排序，仅载入前 1,000 行") : "已载入 \(model.snapshot.rows.count) 行")
+            Text(model.snapshot.truncated ? ui("按主键排序，仅载入前 1,000 行") : (AppLanguage.english ? "\(model.snapshot.rows.count) rows loaded" : "已载入 \(model.snapshot.rows.count) 行"))
                 .foregroundStyle(.secondary)
             if model.preview { changePreview } else { editor }
             if let error = model.error {
@@ -68,7 +68,7 @@ struct TableEditorView: View {
                     if model.pending == 0 { dismiss() } else { model.confirmDiscard = true }
                 }.disabled(model.saving)
                 Spacer()
-                Text("\(model.pending) 行待提交").foregroundStyle(.secondary)
+                Text((AppLanguage.english ? "\(model.pending) pending rows" : "\(model.pending) 行待提交")).foregroundStyle(.secondary)
                 if model.preview {
                     Button(ui("返回编辑")) { model.preview = false }.disabled(model.saving)
                     WorkbenchActionButton(id: "table.commit", title: ui("提交事务"), enabled: !model.saving && model.pending > 0, defaultAction: true) { commit() }
@@ -165,8 +165,8 @@ struct TableEditorView: View {
     private var changePreview: some View {
         List {
             ForEach(model.inserts.indices, id: \.self) { i in
-                Section("新增第 \(i+1) 行") {
-                    Text(model.inserts[i].keys.sorted().map { "\($0)：\(display(model.inserts[i][$0]?.parameter))" }.joined(separator: " · ") + "（其他列使用默认值）")
+                Section((AppLanguage.english ? "New row \(i+1)" : "新增第 \(i+1) 行")) {
+                    Text(model.inserts[i].keys.sorted().map { "\($0)：\(display(model.inserts[i][$0]?.parameter))" }.joined(separator: " · ") + ui("（其他列使用默认值）"))
                 }
             }
             ForEach(model.changes.keys.sorted(), id: \.self) { row in
@@ -182,8 +182,8 @@ struct TableEditorView: View {
                         ForEach(model.snapshot.changedColumns(row: row, values: values), id: \.self) { column in
                             VStack(alignment: .leading) {
                                 Text(model.snapshot.columns[column].name).fontWeight(.semibold)
-                                Text("原值：\(display(model.snapshot.rows[row][column]))")
-                                Text("新值：\(display(values[column]))")
+                                Text((AppLanguage.english ? "Before: \(display(model.snapshot.rows[row][column]))" : "原值：\(display(model.snapshot.rows[row][column]))"))
+                                Text((AppLanguage.english ? "After: \(display(values[column]))" : "新值：\(display(values[column]))"))
                             }.textSelection(.enabled)
                         }
                     case nil: EmptyView()
@@ -219,7 +219,7 @@ struct RecordField: View {
                         .textFieldStyle(.roundedBorder).lineLimit(1...5).disabled(value == nil)
                         .accessibilityLabel(name)
                     Toggle("NULL", isOn: Binding(get: { value == nil }, set: { value = $0 ? nil : (initialValue ?? "") }))
-                        .toggleStyle(.checkbox).accessibilityLabel("\(name)：设为 NULL")
+                        .toggleStyle(.checkbox).accessibilityLabel((AppLanguage.english ? "\(name): Set NULL" : "\(name)：设为 NULL"))
                 } else {
                     Text(value ?? "NULL").textSelection(.enabled)
                         .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)

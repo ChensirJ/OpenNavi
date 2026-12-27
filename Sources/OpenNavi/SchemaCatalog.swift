@@ -33,7 +33,7 @@ extension Database {
                     let keywords = row[4]?.replacingOccurrences(of: #"--[^\r\n]*|/\*[\s\S]*?\*/|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]"#,
                                                                with: " ", options: .regularExpression) ?? ""
                     keyStorage = keywords.range(of: #"\bAUTOINCREMENT\b"#, options: [.regularExpression, .caseInsensitive]) == nil
-                        ? "ROWID 别名" : "ROWID 别名 · AUTOINCREMENT"
+                        ? ui("ROWID 别名") : ui("ROWID 别名 · AUTOINCREMENT")
                 }
                 let primary = keys.isEmpty ? nil : SchemaKey(name: nil, columns: keys, definition: keyStorage)
                 let indexes = try rawIndexes.compactMap { index -> SchemaIndex? in
@@ -41,7 +41,7 @@ extension Database {
                     let definition = try run("SELECT sql FROM main.sqlite_schema WHERE type = 'index' AND name = \(literal(indexName))").rows.first?[0]
                     let members = try run("PRAGMA main.index_xinfo(\(Self.identifier(indexName)))").rows
                         .filter { $0[5] == "1" }.map { member in
-                            "\(member[2] ?? "表达式") COLLATE \(member[4] ?? "BINARY")\(member[3] == "1" ? " DESC" : "")"
+                            "\(member[2] ?? ui("表达式")) COLLATE \(member[4] ?? "BINARY")\(member[3] == "1" ? " DESC" : "")"
                         }.joined(separator: ", ")
                     return SchemaIndex(name: indexName, definition: definition ?? "UNIQUE (\(members))",
                                        targetDefinition: definition, constraintBacked: index[3] != "c")
@@ -64,7 +64,7 @@ extension Postgres {
     func structureSnapshot(schema: String) throws -> SchemaSnapshot {
         try withStructureSnapshot {
             let check = try executeParameters("SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1 AND pg_catalog.has_schema_privilege(oid, 'USAGE')", [schema])
-            guard !check.rows.isEmpty else { throw DatabaseError(message: "Schema 不存在或无权访问：\(schema)") }
+            guard !check.rows.isEmpty else { throw DatabaseError(message: (AppLanguage.english ? "Schema missing or inaccessible: \(schema)" : "Schema 不存在或无权访问：\(schema)")) }
             let catalog = try executeParameters("""
                 SELECT c.oid::text, c.relname, c.relkind::text, c.relpersistence::text, c.relispartition,
                        EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid = c.oid),

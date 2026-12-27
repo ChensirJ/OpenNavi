@@ -16,9 +16,9 @@ enum SyncValue: Hashable {
         case .integer(let value): return String(value)
         case .real(let bits): return String(Double(bitPattern: bits))
         case .text(let bytes):
-            if bytes.isEmpty { return "（空字符串）" }
-            return String(decoding: bytes.prefix(4096), as: UTF8.self) + (bytes.count > 4096 ? "…（\(bytes.count) 字节）" : "")
-        case .blob(let bytes): return "BLOB（\(bytes.count) 字节） " + bytes.prefix(16).map { String(format: "%02x", $0) }.joined() + (bytes.count > 16 ? "…" : "")
+            if bytes.isEmpty { return ui("（空字符串）") }
+            return String(decoding: bytes.prefix(4096), as: UTF8.self) + (bytes.count > 4096 ? (AppLanguage.english ? "… (\(bytes.count) bytes)" : "…（\(bytes.count) 字节）") : "")
+        case .blob(let bytes): return (AppLanguage.english ? "BLOB (\(bytes.count) bytes) " : "BLOB（\(bytes.count) 字节） ") + bytes.prefix(16).map { String(format: "%02x", $0) }.joined() + (bytes.count > 16 ? "…" : "")
         }
     }
 }
@@ -68,12 +68,12 @@ struct SyncPlan {
         guard source.engine == target.engine, source.columns.count == target.columns.count,
               rearranged.count == target.columns.count, rearranged.map({ source.columns[$0] }) == target.columns,
               !target.keyOffsets.isEmpty else {
-            throw DatabaseError(message: "源和目标需要相同的列名、列类型和主键定义。请先完成结构比较。")
+            throw DatabaseError(message: ui("源和目标需要相同的列名、列类型和主键定义。请先完成结构比较。"))
         }
         func key(_ row: [SyncValue]) throws -> [SyncValue] {
             try target.keyOffsets.map { offset in
                 let value = row[offset]
-                if value == .null { throw DatabaseError(message: "表中存在 NULL 主键，无法安全同步。") }
+                if value == .null { throw DatabaseError(message: ui("表中存在 NULL 主键，无法安全同步。")) }
                 if target.engine == .sqlite, case .real(let bits) = value,
                    let integer = Int64(exactly: Double(bitPattern: bits)) { return .integer(integer) }
                 if target.engine == .postgres, case .text(let bytes) = value {
@@ -95,7 +95,7 @@ struct SyncPlan {
         }
         var index: [[SyncValue]: Int] = [:]
         for (position, row) in target.rows.enumerated() {
-            guard index.updateValue(position, forKey: try key(row)) == nil else { throw DatabaseError(message: "目标存在重复的比较主键。") }
+            guard index.updateValue(position, forKey: try key(row)) == nil else { throw DatabaseError(message: ui("目标存在重复的比较主键。")) }
         }
         var seen: Set<[SyncValue]> = []
         var remaining = Set(target.rows.indices)
@@ -105,7 +105,7 @@ struct SyncPlan {
         for row in source.rows {
             let values = rearranged.map { row[$0] }
             let rowKey = try key(values)
-            guard seen.insert(rowKey).inserted else { throw DatabaseError(message: "源存在重复的比较主键。") }
+            guard seen.insert(rowKey).inserted else { throw DatabaseError(message: ui("源存在重复的比较主键。")) }
             if let position = index[rowKey] {
                 remaining.remove(position)
                 let old = target.rows[position]
@@ -126,7 +126,7 @@ struct SyncPlan {
 
     // Each executor call must use the same transaction and return the actual affected row count.
     func synchronize(_ selected: Set<Int>, execute: (String, [SyncValue]) throws -> Int64) throws -> Int {
-        guard selected.allSatisfy(differences.indices.contains) else { throw DatabaseError(message: "存在无效的差异选择。") }
+        guard selected.allSatisfy(differences.indices.contains) else { throw DatabaseError(message: ui("存在无效的差异选择。")) }
         let names = columns.map { engine == .mysql ? MySQL.identifier($0.name) : Database.identifier($0.name) }
         let keyOffsets = columns.indices.filter { columns[$0].keyPosition != nil }
         let qualified = engine == .mysql ? MySQL.qualified(table) : table.qualifiedName
@@ -165,11 +165,11 @@ struct SyncPlan {
                 }
                 action = "\(prefix) WHERE \((keys + before).joined(separator: " AND "))"
             } else {
-                throw DatabaseError(message: "差异缺少行数据。")
+                throw DatabaseError(message: ui("差异缺少行数据。"))
             }
             let affected = try execute(action, parameters)
             guard affected == 1 else {
-                throw DatabaseError(message: "主键 \(difference.key.map(\.display).joined(separator: ", ")) 的目标行在预览后已变化或不可写。整批已回滚，请重新比较。")
+                throw DatabaseError(message: (AppLanguage.english ? "Target key \(difference.key.map(\.display).joined(separator: ", ")) changed or is not writable. Batch rolled back. Compare again." : "主键 \(difference.key.map(\.display).joined(separator: ", ")) 的目标行在预览后已变化或不可写。整批已回滚，请重新比较。"))
             }
         }
         return selectedRows.count

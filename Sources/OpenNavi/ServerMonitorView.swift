@@ -50,7 +50,7 @@ extension Database {
         let rows: [ServerProcessRow] = tables.prefix(100).map { obj in
             let count = (try? run("SELECT COUNT(*) FROM \(obj.qualifiedName)").rows.first?[0]) ?? "—"
             return ServerProcessRow(id: obj.name, user: "main", database: title, client: ui("本地文件"),
-                                    state: ui("表"), duration: "\(count) 行", query: "SELECT * FROM \(obj.qualifiedName);")
+                                    state: ui("表"), duration: (AppLanguage.english ? "\(count) rows" : "\(count) 行"), query: "SELECT * FROM \(obj.qualifiedName);")
         }
         return ServerMonitorSnapshot(engine: .sqlite, title: title, metrics: metrics, processes: rows, canKillProcesses: false)
     }
@@ -95,7 +95,7 @@ extension Postgres {
     }
 
     func cancelBackend(pid: String, terminate: Bool) throws {
-        guard let num = Int32(pid) else { throw DatabaseError(message: "无效的进程 PID：\(pid)") }
+        guard let num = Int32(pid) else { throw DatabaseError(message: (AppLanguage.english ? "Invalid process PID: \(pid)" : "无效的进程 PID：\(pid)")) }
         let fn = terminate ? "pg_terminate_backend" : "pg_cancel_backend"
         _ = try run("SELECT pg_catalog.\(fn)(\(num))")
     }
@@ -132,7 +132,7 @@ extension MySQL {
     }
 
     func killProcess(id: String, queryOnly: Bool) throws {
-        guard let num = Int64(id) else { throw DatabaseError(message: "无效的 MySQL 线程 ID：\(id)") }
+        guard let num = Int64(id) else { throw DatabaseError(message: (AppLanguage.english ? "Invalid MySQL thread ID: \(id)" : "无效的 MySQL 线程 ID：\(id)")) }
         _ = try run(queryOnly ? "KILL QUERY \(num)" : "KILL \(num)")
     }
 }
@@ -186,7 +186,7 @@ struct ServerMonitorView: View {
                     if snap.engine == .sqlite {
                         HStack(spacing: 10) {
                             Button(ui("执行 VACUUM（回收空间）"), systemImage: "sparkles") { runMaintenance("VACUUM") }
-                            Button("完整性检查 (integrity_check)", systemImage: "checkmark.shield") { runMaintenance("PRAGMA integrity_check") }
+                            Button(ui("完整性检查 (integrity_check)"), systemImage: "checkmark.shield") { runMaintenance("PRAGMA integrity_check") }
                             Spacer()
                             if let msg = vm.message { Text(msg).font(.caption).foregroundStyle(.green) }
                         }
@@ -276,7 +276,7 @@ struct ServerMonitorView: View {
         Task { @MainActor in
             do {
                 try await killProcess(id, terminateConnection)
-                vm.message = terminateConnection ? "已发送断开会话请求（ID: \(id)）。" : "已发送取消查询请求（ID: \(id)）。"
+                vm.message = terminateConnection ? (AppLanguage.english ? "Disconnect requested (ID: \(id))." : "已发送断开会话请求（ID: \(id)）。") : (AppLanguage.english ? "Query cancellation requested (ID: \(id))." : "已发送取消查询请求（ID: \(id)）。")
                 refresh()
             } catch {
                 vm.error = error.localizedDescription

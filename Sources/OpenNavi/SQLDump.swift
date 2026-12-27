@@ -13,7 +13,7 @@ enum SQLDump {
         for table in objects.filter({ !$0.isView }) + objects.filter({ $0.isView }) {
             try Task.checkCancellation()
             let ddl = try driver.tableDDL(table).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !ddl.isEmpty else { throw DatabaseError(message: "缺少结构：\(table.label)") }
+            guard !ddl.isEmpty else { throw DatabaseError(message: (AppLanguage.english ? "Missing schema: \(table.label)" : "缺少结构：\(table.label)")) }
             try output(ddl + (ddl.hasSuffix(";") ? "\n" : ";\n"))
             if data && !table.isView {
                 var written = 0
@@ -22,7 +22,7 @@ enum SQLDump {
                     try output(insert + ";\n")
                     written += 1
                 }
-                guard written == read else { throw DatabaseError(message: "转储行数不一致。") }
+                guard written == read else { throw DatabaseError(message: ui("转储行数不一致。")) }
                 try output("-- \(written) rows\n\n")
                 total += written
             }
@@ -36,7 +36,7 @@ enum SQLDump {
         defer { try? files.removeItem(at: dir) }
         let temp = dir.appendingPathComponent("dump.sql")
         guard files.createFile(atPath: temp.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
-            throw DatabaseError(message: "无法创建转储临时文件。")
+            throw DatabaseError(message: ui("无法创建转储临时文件。"))
         }
         let file = try FileHandle(forWritingTo: temp)
         var buffer = Data()

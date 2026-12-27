@@ -78,7 +78,7 @@ struct UserManagerView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Label("用户与权限管理（\(engine.rawValue)）", systemImage: "person.badge.key").font(.title3.weight(.semibold))
+                Label((AppLanguage.english ? "Users & Privileges (\(engine.rawValue))" : "用户与权限管理（\(engine.rawValue)）"), systemImage: "person.badge.key").font(.title3.weight(.semibold))
                 Spacer()
                 Button(ui("刷新"), systemImage: "arrow.clockwise") { refresh() }
                 Button(ui("关闭")) { dismiss() }
@@ -88,7 +88,7 @@ struct UserManagerView: View {
 
             if engine == .sqlite {
                 ContentUnavailableView(ui("SQLite 为单文件嵌入式数据库"), systemImage: "person.slash",
-                                       description: Text("SQLite 不包含服务端用户角色体系；请连接 PostgreSQL 或 MySQL 管理账号与权限。"))
+                                       description: Text(ui("SQLite 不包含服务端用户角色体系；请连接 PostgreSQL 或 MySQL 管理账号与权限。")))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 HSplitView {
@@ -107,7 +107,7 @@ struct UserManagerView: View {
                                 Form {
                                     TextField(ui("用户名"), text: $vm.newUsername)
                                     if engine == .mysql {
-                                        TextField("允许主机（如 % 或 localhost）", text: $vm.newHost)
+                                        TextField(ui("允许主机（如 % 或 localhost）"), text: $vm.newHost)
                                     }
                                     SecureField(ui("密码"), text: $vm.newPassword)
                                     if engine == .postgres {
@@ -123,9 +123,9 @@ struct UserManagerView: View {
                             }
 
                             if let sel = vm.selectedUser {
-                                GroupBox("权限授予 / 撤销 · \(engine == .mysql ? "\(sel.name)@\(sel.host)" : sel.name)") {
+                                GroupBox((AppLanguage.english ? "Grant / Revoke · \(engine == .mysql ? "\(sel.name)@\(sel.host)" : sel.name)" : "权限授予 / 撤销 · \(engine == .mysql ? "\(sel.name)@\(sel.host)" : sel.name)")) {
                                     VStack(alignment: .leading, spacing: 10) {
-                                        TextField(engine == .mysql ? "目标对象（如 mydb.* 或 mydb.orders）" : "目标表或 ALL TABLES IN SCHEMA public",
+                                        TextField(engine == .mysql ? ui("目标对象（如 mydb.* 或 mydb.orders）") : ui("目标表或 ALL TABLES IN SCHEMA public"),
                                                   text: $vm.grantTarget)
                                             .textFieldStyle(.roundedBorder)
                                         HStack(spacing: 14) {
@@ -183,7 +183,7 @@ struct UserManagerView: View {
             let escapedHost = vm.newHost.replacingOccurrences(of: "'", with: "''")
             sql = "CREATE USER '\(escapedUser)'@'\(escapedHost)' IDENTIFIED BY '\(pwd)';"
         }
-        execute(sql, success: "已创建账号 \(name)。") {
+        execute(sql, success: (AppLanguage.english ? "Created user \(name)." : "已创建账号 \(name)。")) {
             vm.newUsername = ""; vm.newPassword = ""
         }
     }
@@ -202,7 +202,7 @@ struct UserManagerView: View {
             grantee = "'\(user.name.replacingOccurrences(of: "'", with: "''"))'@'\(user.host.replacingOccurrences(of: "'", with: "''"))'"
         }
         let sql = "\(action) \(privs.joined(separator: ", ")) ON \(target) \(prep) \(grantee);"
-        execute(sql, success: "已执行：\(sql)")
+        execute(sql, success: (AppLanguage.english ? "Executed: \(sql)" : "已执行：\(sql)"))
     }
 
     private func dropUser(_ user: DatabaseUserEntry) {
@@ -212,7 +212,7 @@ struct UserManagerView: View {
         } else {
             sql = "DROP USER '\(user.name.replacingOccurrences(of: "'", with: "''"))'@'\(user.host.replacingOccurrences(of: "'", with: "''"))';"
         }
-        execute(sql, success: "已删除账号 \(user.name)。") {
+        execute(sql, success: (AppLanguage.english ? "Deleted user \(user.name)." : "已删除账号 \(user.name)。")) {
             vm.selectedUser = nil
         }
     }

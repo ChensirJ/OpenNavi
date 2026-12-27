@@ -7,13 +7,13 @@ enum ConnectionColor: String, Codable, CaseIterable, Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .red: "红（生产）"
-        case .orange: "橙（预发）"
-        case .yellow: "黄（测试）"
-        case .green: "绿（开发）"
-        case .blue: "蓝"
-        case .purple: "紫"
-        case .pink: "粉"
+        case .red: ui("红（生产）")
+        case .orange: ui("橙（预发）")
+        case .yellow: ui("黄（测试）")
+        case .green: ui("绿（开发）")
+        case .blue: ui("蓝")
+        case .purple: ui("紫")
+        case .pink: ui("粉")
         }
     }
 
@@ -64,18 +64,18 @@ struct PostgresSettings: Codable, Hashable, Sendable {
 
     func validateConnectionParameters() throws {
         guard let port = UInt16(port), port > 0, !host.isEmpty, !user.isEmpty, !database.isEmpty else {
-            throw DatabaseError(message: "请填写主机、数据库、用户名及有效端口。")
+            throw DatabaseError(message: ui("请填写主机、数据库、用户名及有效端口。"))
         }
         try sshTunnel?.validate()
         let viaTunnel = sshTunnel?.isConfigured == true
         if !viaTunnel, sslMode == "disable", !["localhost", "127.0.0.1", "::1"].contains(host.lowercased()) {
-            throw DatabaseError(message: "不加密模式仅允许 localhost、127.0.0.1 或 ::1（或通过 SSH 隧道连接）。")
+            throw DatabaseError(message: ui("不加密模式仅允许 localhost、127.0.0.1 或 ::1（或通过 SSH 隧道连接）。"))
         }
         if !viaTunnel, sslMode.hasPrefix("verify"), host.hasPrefix("/") || host.contains(",") {
-            throw DatabaseError(message: "TLS 连接需要单个主机名或 IP 地址。")
+            throw DatabaseError(message: ui("TLS 连接需要单个主机名或 IP 地址。"))
         }
         guard connectionParameters.allSatisfy({ !$0.contains("\0") }) else {
-            throw DatabaseError(message: "连接参数包含无效字符。")
+            throw DatabaseError(message: ui("连接参数包含无效字符。"))
         }
     }
 }
@@ -99,7 +99,7 @@ final class Postgres {
             Self.withCStringArray(values) { PQconnectdbParams(keys, $0, 0) }
         }) else {
             self.tunnel?.close()
-            throw DatabaseError(message: "无法分配 PostgreSQL 连接。")
+            throw DatabaseError(message: ui("无法分配 PostgreSQL 连接。"))
         }
         guard PQstatus(connection) == CONNECTION_OK else {
             let error = Self.error(PQerrorMessage(connection))
@@ -116,7 +116,7 @@ final class Postgres {
     }
 
     private static func error(_ message: UnsafePointer<CChar>?) -> DatabaseError {
-        DatabaseError(message: message.map { String(cString: $0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? "PostgreSQL 操作失败。")
+        DatabaseError(message: message.map { String(cString: $0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ui("PostgreSQL 操作失败。"))
     }
 
     private static func withCStringArray<T>(_ strings: [String?], _ body: (UnsafePointer<UnsafePointer<CChar>?>?) -> T) -> T {
@@ -196,7 +196,7 @@ final class Postgres {
 
         func predicate(values: inout [String?]) throws -> String? {
             guard depth <= Self.maximumDepth, itemCount <= Self.maximumItems else {
-                throw DatabaseError(message: "筛选最多支持 \(Self.maximumDepth) 层和 \(Self.maximumItems) 项条件及分组。")
+                throw DatabaseError(message: (AppLanguage.english ? "Filters support \(Self.maximumDepth) levels and \(Self.maximumItems) total conditions and groups." : "筛选最多支持 \(Self.maximumDepth) 层和 \(Self.maximumItems) 项条件及分组。"))
             }
             return groupPredicate(values: &values)
         }
@@ -227,11 +227,11 @@ final class Postgres {
     func tablePage(_ table: DatabaseObject, size: Int, cursor: PageCursor?, filter: String = "", sort: [PageSort] = [], columnFilter: ColumnFilter = ColumnFilter()) throws -> (result: QueryResult, paged: Bool, hasPrevious: Bool) {
         let sortNames = Set(sort.map(\.column))
         guard sort.count <= PageSort.maximumColumns, sortNames.count == sort.count else {
-            throw DatabaseError(message: "最多可按 \(PageSort.maximumColumns) 个不同的列排序。")
+            throw DatabaseError(message: (AppLanguage.english ? "Sort by up to \(PageSort.maximumColumns) distinct columns." : "最多可按 \(PageSort.maximumColumns) 个不同的列排序。"))
         }
         let keys = table.isView ? [] : try primaryKeyColumns(table)
         guard !keys.isEmpty else {
-            guard cursor == nil, filter.isEmpty, sort.isEmpty, columnFilter.allConditions.isEmpty else { throw DatabaseError(message: "此表没有可用的主键，请重新打开表。") }
+            guard cursor == nil, filter.isEmpty, sort.isEmpty, columnFilter.allConditions.isEmpty else { throw DatabaseError(message: ui("此表没有可用的主键，请重新打开表。")) }
             return (try run(table.tablePreviewSQL), false, false)
         }
         let tieBreakers = keys.filter { !sortNames.contains($0) }
@@ -246,11 +246,11 @@ final class Postgres {
             case .before(let result): prior = result; backwards = true
             }
             guard let boundary = backwards ? prior.rows.first : prior.rows.last else {
-                throw DatabaseError(message: "当前页没有可用的翻页位置，请重新打开表。")
+                throw DatabaseError(message: ui("当前页没有可用的翻页位置，请重新打开表。"))
             }
             for key in tieBreakers {
                 guard let index = prior.columns.firstIndex(of: key), let value = boundary[index] else {
-                    throw DatabaseError(message: "表的主键已变更，请重新打开表。")
+                    throw DatabaseError(message: ui("表的主键已变更，请重新打开表。"))
                 }
                 values.append(value)
             }
@@ -260,7 +260,7 @@ final class Postgres {
             for term in sort.reversed() {
                 let column = "source.\(Database.identifier(term.column))"
                 guard let index = prior.columns.firstIndex(of: term.column) else {
-                    throw DatabaseError(message: "排序列已变更，请重新打开表。")
+                    throw DatabaseError(message: ui("排序列已变更，请重新打开表。"))
                 }
                 if let value = boundary[index] {
                     values.append(value)
@@ -312,7 +312,7 @@ final class Postgres {
             ORDER BY a.attnum
             """, [table.qualifiedName], limit: 2000)
         guard !fields.rows.isEmpty, !fields.truncated else {
-            throw DatabaseError(message: "无法读取整表筛选的列。请重新打开表。")
+            throw DatabaseError(message: ui("无法读取整表筛选的列。请重新打开表。"))
         }
         let matches = fields.rows.compactMap { field -> String? in
             guard let name = field[0] else { return nil }
@@ -389,7 +389,7 @@ final class Postgres {
                             bytes += Int(PQgetlength(result, index, field)) + MemoryLayout<SyncValue>.stride
                         }
                         if bytes > byteLimit {
-                            failure = DatabaseError(message: "查询结果超过允许的容量，已停止读取。")
+                            failure = DatabaseError(message: ui("查询结果超过允许的容量，已停止读取。"))
                             continue
                         }
                     }
@@ -425,10 +425,10 @@ final class Postgres {
                 PQsetSingleRowMode(handle)
             case PGRES_EMPTY_QUERY: break
             case PGRES_COPY_IN:
-                failure = DatabaseError(message: "SQL 编辑器不支持 COPY FROM STDIN，请使用 CSV 导入。")
+                failure = DatabaseError(message: ui("SQL 编辑器不支持 COPY FROM STDIN，请使用 CSV 导入。"))
                 PQputCopyEnd(handle, "COPY FROM STDIN is not supported in the editor")
             case PGRES_COPY_OUT:
-                failure = DatabaseError(message: "SQL 编辑器不支持 COPY TO STDOUT，请使用结果导出。")
+                failure = DatabaseError(message: ui("SQL 编辑器不支持 COPY TO STDOUT，请使用结果导出。"))
                 var buffer: UnsafeMutablePointer<CChar>?
                 while PQgetCopyData(handle, &buffer, 0) > 0 { PQfreemem(buffer) }
             default:
@@ -453,7 +453,7 @@ final class Postgres {
     private func changes(_ result: OpaquePointer) -> Int64 { Int64(String(cString: PQcmdTuples(result))) ?? 0 }
 
     func executeParameters(_ sql: String, _ values: [String?], limit: Int = 1000, byteLimit: Int? = nil) throws -> QueryResult {
-        guard values.allSatisfy({ $0?.contains("\0") != true }) else { throw DatabaseError(message: "PostgreSQL 文本值不能包含 NUL 字符。") }
+        guard values.allSatisfy({ $0?.contains("\0") != true }) else { throw DatabaseError(message: ui("PostgreSQL 文本值不能包含 NUL 字符。")) }
         guard Self.withCStringArray(values, { PQsendQueryParams(handle, sql, Int32(values.count), nil, $0, nil, nil, 0) }) == 1 else {
             throw Self.error(PQerrorMessage(handle))
         }
@@ -468,9 +468,9 @@ final class Postgres {
         }
         let result = try run(sql, limit: 0)
         guard PQtransactionStatus(handle) == PQTRANS_IDLE else {
-            throw DatabaseError(message: "SQL 步骤结束时仍有未提交事务，已尝试回滚该事务。")
+            throw DatabaseError(message: ui("SQL 步骤结束时仍有未提交事务，已尝试回滚该事务。"))
         }
-        guard result.statements > 0 else { throw DatabaseError(message: "没有可执行的 SQL 语句。") }
+        guard result.statements > 0 else { throw DatabaseError(message: ui("没有可执行的 SQL 语句。")) }
         return result
     }
 
@@ -503,7 +503,7 @@ final class Postgres {
     }
 
     func editColumns(_ object: DatabaseObject) throws -> [EditColumn] {
-        guard !object.isView else { throw DatabaseError(message: "视图不能在表格中编辑。") }
+        guard !object.isView else { throw DatabaseError(message: ui("视图不能在表格中编辑。")) }
         let metadata = try executeParameters("""
             SELECT a.attname,
                    EXISTS (SELECT 1 FROM pg_catalog.pg_index i
@@ -530,7 +530,7 @@ final class Postgres {
     func editSnapshot(_ object: DatabaseObject) throws -> TableSnapshot {
         let columns = try editColumns(object)
         let keys = columns.filter(\.primary).map { "edit_source." + Database.identifier($0.name) }
-        guard !keys.isEmpty else { throw DatabaseError(message: "此对象不是带有效主键的表，不能编辑。") }
+        guard !keys.isEmpty else { throw DatabaseError(message: ui("此对象不是带有效主键的表，不能编辑。")) }
         let names = columns.map { Database.identifier($0.name) + "::text" }
         let result = try run("SELECT \(names.joined(separator: ", ")) FROM \(object.qualifiedName) AS edit_source ORDER BY \(keys.joined(separator: ", ")) LIMIT 1001")
         return TableSnapshot(object: object, columns: columns, rows: result.rows, sqliteTokens: nil, truncated: result.truncated)
@@ -540,7 +540,7 @@ final class Postgres {
         let columns = try editColumns(table)
         guard columns.map(\.name) == names, row.count == columns.count, columns.indices.contains(index),
               columns[index].editable, !columns[index].primary, !(try primaryKeyColumns(table)).isEmpty else {
-            throw DatabaseError(message: "此单元格不可编辑，或表结构／权限已变化。请重新打开表。")
+            throw DatabaseError(message: ui("此单元格不可编辑，或表结构／权限已变化。请重新打开表。"))
         }
         var values: [String?] = []
         let keys = columns.indices.filter { columns[$0].primary }.map { offset in
@@ -559,7 +559,7 @@ final class Postgres {
                   default: return false
                   }
               }) else {
-            throw DatabaseError(message: "原始行已变更或删除，请刷新表后再编辑。")
+            throw DatabaseError(message: ui("原始行已变更或删除，请刷新表后再编辑。"))
         }
         return TableSnapshot(object: table, columns: columns, rows: [Array(current.dropFirst(row.count))], sqliteTokens: nil, truncated: false)
     }
@@ -583,9 +583,9 @@ final class Postgres {
                 let clause = keys.isEmpty ? "DEFAULT VALUES" : "(\(columns)) VALUES (\(placeholders))"
                 do {
                     let result = try executeParameters("INSERT INTO \(table.qualifiedName) \(clause)", keys.map { row[$0]?.parameter })
-                    guard result.changes == 1 else { throw DatabaseError(message: "数据库未插入该行。") }
+                    guard result.changes == 1 else { throw DatabaseError(message: ui("数据库未插入该行。")) }
                 } catch {
-                    throw DatabaseError(message: "新增第 \(index + 1) 行失败，整批保存已撤销。\n\(error.localizedDescription)")
+                    throw DatabaseError(message: (AppLanguage.english ? "Insert \(index + 1) failed. Batch rolled back.\n\(error.localizedDescription)" : "新增第 \(index + 1) 行失败，整批保存已撤销。\n\(error.localizedDescription)"))
                 }
                 saved += 1
             }
@@ -594,7 +594,7 @@ final class Postgres {
     }
 
     private func withWriteTransaction<T>(_ write: () throws -> T) throws -> T {
-        guard PQtransactionStatus(handle) == PQTRANS_IDLE else { throw DatabaseError(message: "请先结束 SQL 编辑器中的事务。") }
+        guard PQtransactionStatus(handle) == PQTRANS_IDLE else { throw DatabaseError(message: ui("请先结束 SQL 编辑器中的事务。")) }
         _ = try run("BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE")
         do {
             let result = try write()
@@ -630,11 +630,11 @@ final class Postgres {
               AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum
             """, [table.schema, table.name], limit: Int.max)
         guard !table.isView, metadata.rows.contains(where: { $0[2] != nil }), metadata.rows.allSatisfy({ $0[4] == "f" }) else {
-            throw DatabaseError(message: "数据同步需要普通表和有效的非延迟主键，不支持分区、继承、行级安全和生成列：\(table.label)")
+            throw DatabaseError(message: (AppLanguage.english ? "Sync needs an ordinary table with a nondeferrable primary key. Partitions, inheritance, row security and generated columns are unsupported: \(table.label)" : "数据同步需要普通表和有效的非延迟主键，不支持分区、继承、行级安全和生成列：\(table.label)"))
         }
         let supported = Set(["int2", "int4", "int8", "uuid", "text", "varchar", "bpchar", "bool", "bytea", "date", "timestamp", "timestamptz", "numeric", "float4", "float8"])
         guard metadata.rows.filter({ $0[2] != nil }).allSatisfy({ supported.contains($0[5] ?? "") && $0[6] == "t" && $0[7] == "t" && $0[8] == "t" }) else {
-            throw DatabaseError(message: "主键列类型或排序规则无法安全比较：\(table.label)")
+            throw DatabaseError(message: (AppLanguage.english ? "Unsafe key type or collation: \(table.label)" : "主键列类型或排序规则无法安全比较：\(table.label)"))
         }
         return metadata.rows.compactMap { row in
             guard let name = row[0], let type = row[1] else { return nil }
@@ -662,18 +662,18 @@ final class Postgres {
             let keys = columns.filter { $0.keyPosition != nil }.map { "src." + Database.identifier($0.name) }.joined(separator: ", ")
             let sql = "SELECT \(fields) FROM ONLY \(table.qualifiedName) AS src ORDER BY \(keys) LIMIT \(SyncSnapshot.rowLimit + 1)"
             let result = try run(sql, limit: SyncSnapshot.rowLimit, byteLimit: SyncSnapshot.byteLimit)
-            guard !result.truncated else { throw DatabaseError(message: "表超过 10,000 行，已停止比较。") }
+            guard !result.truncated else { throw DatabaseError(message: ui("表超过 10,000 行，已停止比较。")) }
             return SyncSnapshot(engine: .postgres, table: table, columns: columns,
                                 rows: result.rows.map { $0.map { $0.map { .text(Data($0.utf8)) } ?? .null } })
         }
     }
 
     func synchronize(_ plan: SyncPlan, selected: Set<Int>) throws -> Int {
-        guard plan.engine == .postgres else { throw DatabaseError(message: "目标引擎与数据比较不一致。") }
+        guard plan.engine == .postgres else { throw DatabaseError(message: ui("目标引擎与数据比较不一致。")) }
         return try withWriteTransaction {
             try configureSyncSession()
             _ = try run("LOCK TABLE ONLY \(plan.table.qualifiedName) IN SHARE ROW EXCLUSIVE MODE")
-            guard try syncColumns(plan.table) == plan.columns else { throw DatabaseError(message: "目标表结构已变化，请重新比较。") }
+            guard try syncColumns(plan.table) == plan.columns else { throw DatabaseError(message: ui("目标表结构已变化，请重新比较。")) }
             let effects = try executeParameters("""
                 SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                 WHERE n.nspname = $1 AND c.relname = $2 AND (
@@ -682,11 +682,11 @@ final class Postgres {
                   OR EXISTS (SELECT 1 FROM pg_catalog.pg_constraint f WHERE f.confrelid = c.oid AND f.contype = 'f'
                      AND (f.confupdtype IN ('c','n','d') OR f.confdeltype IN ('c','n','d'))))
                 """, [plan.table.schema, plan.table.name])
-            guard effects.rows.isEmpty else { throw DatabaseError(message: "目标表包含写入触发器、规则或被级联外键引用，无法保证只修改所选行。") }
+            guard effects.rows.isEmpty else { throw DatabaseError(message: ui("目标表包含写入触发器、规则或被级联外键引用，无法保证只修改所选行。")) }
             return try plan.synchronize(selected) { sql, values in
                 let parameters = try values.map { value -> String? in
                     if case .null = value { return nil }
-                    guard case .text(let text) = value else { throw DatabaseError(message: "数据值类型与 PostgreSQL 不一致。") }
+                    guard case .text(let text) = value else { throw DatabaseError(message: ui("数据值类型与 PostgreSQL 不一致。")) }
                     return String(decoding: text, as: UTF8.self)
                 }
                 return try executeParameters(sql, parameters).changes
@@ -695,7 +695,7 @@ final class Postgres {
     }
 
     func withStructureSnapshot<T>(_ read: () throws -> T) throws -> T {
-        guard PQtransactionStatus(handle) == PQTRANS_IDLE else { throw DatabaseError(message: "请先结束 PostgreSQL 编辑器中的事务。") }
+        guard PQtransactionStatus(handle) == PQTRANS_IDLE else { throw DatabaseError(message: ui("请先结束 PostgreSQL 编辑器中的事务。")) }
         _ = try run("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
         defer { _ = try? run("ROLLBACK") }
         _ = try run("SET LOCAL search_path = pg_catalog")
@@ -706,12 +706,12 @@ final class Postgres {
         let schema = object.schema ?? "public"
         if object.isView {
             let result = try executeParameters("SELECT pg_catalog.pg_get_viewdef(c.oid, true) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2", [schema, object.name])
-            guard let def = result.rows.first?[0] else { throw DatabaseError(message: "找不到视图 \(object.label) 的定义。") }
+            guard let def = result.rows.first?[0] else { throw DatabaseError(message: (AppLanguage.english ? "View definition unavailable: \(object.label)" : "找不到视图 \(object.label) 的定义。")) }
             return "CREATE OR REPLACE VIEW \(object.qualifiedName) AS\n\(def)"
         }
         let snapshot = try structureSnapshot(schema: schema)
         guard let table = snapshot.tables.first(where: { $0.name == object.name }) else {
-            throw DatabaseError(message: "找不到表 \(object.label) 的定义。")
+            throw DatabaseError(message: (AppLanguage.english ? "Table definition unavailable: \(object.label)" : "找不到表 \(object.label) 的定义。"))
         }
         var lines = table.columns.map { "    " + $0.definition() }
         if let pk = table.primaryKey {
@@ -753,29 +753,29 @@ extension Postgres: SQLDumpDriver {
             AND a.attgenerated = '' ORDER BY a.attnum
             """, [object.qualifiedName], limit: 2048)
         let names = info.rows.compactMap { $0[0] }.map(Database.identifier)
-        guard !info.truncated, !names.isEmpty else { throw DatabaseError(message: "无法读取可写列。") }
+        guard !info.truncated, !names.isEmpty else { throw DatabaseError(message: ui("无法读取可写列。")) }
         let override = info.rows.contains { $0[1] == "a" } ? " OVERRIDING SYSTEM VALUE" : ""
         let prefix = "INSERT INTO \(object.qualifiedName) (\(names.joined(separator: ", ")))\(override) VALUES ("
         let fields = names.map { "pg_catalog.quote_nullable(\($0))" }.joined(separator: ", ")
         let sql = "SELECT \(fields) FROM \(object.qualifiedName)"
         guard PQsendQuery(handle, sql) == 1 else { throw Self.error(PQerrorMessage(handle)) }
         defer { while let rest = PQgetResult(handle) { PQclear(rest) } }
-        guard PQsetSingleRowMode(handle) == 1 else { throw DatabaseError(message: "无法启用流式读取。") }
+        guard PQsetSingleRowMode(handle) == 1 else { throw DatabaseError(message: ui("无法启用流式读取。")) }
         var count = 0
         while let result = PQgetResult(handle) {
             defer { PQclear(result) }
             switch PQresultStatus(result) {
             case PGRES_SINGLE_TUPLE:
                 let values = row(result, 0).compactMap { $0 }
-                guard values.count == names.count else { throw DatabaseError(message: "转储列数不符。") }
+                guard values.count == names.count else { throw DatabaseError(message: ui("转储列数不符。")) }
                 try emit(prefix + values.joined(separator: ", ") + ")")
                 count += 1
             case PGRES_TUPLES_OK:
-                guard Int(String(cString: PQcmdTuples(result))) == count else { throw DatabaseError(message: "转储行数不符。") }
+                guard Int(String(cString: PQcmdTuples(result))) == count else { throw DatabaseError(message: ui("转储行数不符。")) }
                 return count
             default: throw Self.error(PQresultErrorMessage(result))
             }
         }
-        throw DatabaseError(message: "PostgreSQL 数据流提前结束。")
+        throw DatabaseError(message: ui("PostgreSQL 数据流提前结束。"))
     }
 }

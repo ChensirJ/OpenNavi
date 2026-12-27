@@ -55,17 +55,17 @@ import Foundation
 
     private static func execute(_ request: Request, on model: WorkbenchState, settings: PostgresSettings) async throws {
         guard !model.busy, model.gridEdit?.saving != true, model.tabToClose == nil,
-              model.columnFilterDraft == nil, model.tableEditor == nil else { throw DatabaseError(message: "OpenNavi 当前忙碌或有对话框。") }
+              model.columnFilterDraft == nil, model.tableEditor == nil else { throw DatabaseError(message: (AppLanguage.english ? "OpenNavi is busy or has an open dialog." : "OpenNavi 当前忙碌或有对话框。")) }
         if request.action == "state" { return }
         if request.action == "open_fixture" {
-            guard model.gridEdit == nil else { throw DatabaseError(message: "请先保存或取消草稿。") }
+            guard model.gridEdit == nil else { throw DatabaseError(message: (AppLanguage.english ? "Save or discard drafts first." : "请先保存或取消草稿。")) }
             if model.connectionLabel != nil, !(await model.session.matchesAutomationConnection(settings)) {
                 model.newQueryTab()
             }
             model.busy = true
             defer { model.busy = false }
             if !(await model.session.matchesAutomationConnection(settings)) {
-                guard model.connectionLabel == nil else { throw DatabaseError(message: "当前标签已有其他连接。") }
+                guard model.connectionLabel == nil else { throw DatabaseError(message: (AppLanguage.english ? "This tab is already connected." : "当前标签已有其他连接。")) }
                 model.objects = try await model.session.open(settings)
                 model.updateConnectionLabel(settings.label)
             }
@@ -73,20 +73,20 @@ import Foundation
             return
         }
         guard model.pagedTable == fixture, await model.session.matchesAutomationConnection(settings) else {
-            throw DatabaseError(message: "请先打开专用验收表。")
+            throw DatabaseError(message: (AppLanguage.english ? "Open the acceptance-test table first." : "请先打开专用验收表。"))
         }
         switch request.action {
         case "stage":
             guard let row = request.row, row > 0, model.result.rows.indices.contains(row - 1),
                   let column = model.result.columns.firstIndex(of: "title"),
                   let cell = model.gridCell(row: row - 1, column: column), let value = request.value else {
-                throw DatabaseError(message: "请输入当前页有效的行号和 title 草稿。")
+                throw DatabaseError(message: (AppLanguage.english ? "Enter a valid row number on this page and a draft title." : "请输入当前页有效的行号和 title 草稿。"))
             }
             await model.beginGridEdit(row: row - 1, column: column)
-            guard model.gridEdit?.active == cell else { throw DatabaseError(message: model.gridEdit?.error ?? model.failure ?? "无法编辑该记录。") }
+            guard model.gridEdit?.active == cell else { throw DatabaseError(message: model.gridEdit?.error ?? model.failure ?? (AppLanguage.english ? "This record cannot be edited." : "无法编辑该记录。")) }
             model.setGridValue(value)
         case "commit":
-            guard model.gridEdit?.hasChanges == true else { throw DatabaseError(message: "没有待提交的草稿。") }
+            guard model.gridEdit?.hasChanges == true else { throw DatabaseError(message: (AppLanguage.english ? "No pending drafts." : "没有待提交的草稿。")) }
             await model.saveGridEdit()
             if let error = model.gridEdit?.error { throw DatabaseError(message: error) }
         case "discard": model.discardGridEdit()
@@ -97,15 +97,15 @@ import Foundation
                 let backwards = request.direction == "previous"
                 guard model.resultMode == .table,
                       backwards ? model.hasPreviousTablePage : request.direction == "next" && model.result.truncated else {
-                    throw DatabaseError(message: "该方向不可翻页。")
+                    throw DatabaseError(message: (AppLanguage.english ? "No page in this direction." : "该方向不可翻页。"))
                 }
                 try await model.turnTablePage(fixture, backwards: backwards)
                 return
             }
-            guard model.gridEdit == nil else { throw DatabaseError(message: "请先保存或取消草稿。") }
+            guard model.gridEdit == nil else { throw DatabaseError(message: (AppLanguage.english ? "Save or discard drafts first." : "请先保存或取消草稿。")) }
             if request.action == "sort" {
                 guard let column = request.column, model.result.columns.contains(column),
-                      let direction = request.direction, ["asc", "desc"].contains(direction) else { throw DatabaseError(message: "无效的排序列或方向。") }
+                      let direction = request.direction, ["asc", "desc"].contains(direction) else { throw DatabaseError(message: (AppLanguage.english ? "Invalid sort column or direction." : "无效的排序列或方向。")) }
                 try await model.applyTableSort([.init(column: column, ascending: direction == "asc")])
             } else {
                 let rankFilter = Postgres.ColumnFilter(match: .any, conditions: [
@@ -114,13 +114,13 @@ import Foundation
                 try await model.loadTablePage(fixture, filter: request.text ?? "", sort: model.tableSort,
                                               columnFilter: request.rankOrNull == true ? rankFilter : .init())
             }
-        default: throw DatabaseError(message: "未知应用命令。")
+        default: throw DatabaseError(message: (AppLanguage.english ? "Unknown app command." : "未知应用命令。"))
         }
     }
 
     private static func snapshot(_ model: WorkbenchState, settings: PostgresSettings) async -> [String: Any] {
         guard await model.session.matchesAutomationConnection(settings), model.pagedTable == fixture else {
-            return ["fixtureOpen": false, "status": "验收表未打开"]
+            return ["fixtureOpen": false, "status": (AppLanguage.english ? "Test table not open" : "验收表未打开")]
         }
         let rows = model.result.rows
         let samples = Array(rows.indices.prefix(3)) + (rows.count > 3 ? [rows.count - 1] : [])

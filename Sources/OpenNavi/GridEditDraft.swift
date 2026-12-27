@@ -81,7 +81,7 @@ struct GridEditDraft {
 
     mutating func add(_ cell: Cell, snapshot: TableSnapshot) throws {
         guard snapshot.object == table, snapshot.columns == columns else {
-            throw DatabaseError(message: "表结构或编辑权限已变化。请取消本批草稿后重新打开表。")
+            throw DatabaseError(message: ui("表结构或编辑权限已变化。请取消本批草稿后重新打开表。"))
         }
         snapshots[cell.row] = snapshot
         snapshotOrder.append(cell.row)
@@ -143,7 +143,7 @@ struct GridCellInput: View {
 
     var body: some View {
         TextField(placeholder, text: $value)
-            .accessibilityLabel("编辑 \(columnName)")
+            .accessibilityLabel((AppLanguage.english ? "Edit \(columnName)" : "编辑 \(columnName)"))
             .focused($focused)
             .onAppear { focused = true }
             .disabled(saving)
@@ -164,14 +164,14 @@ struct GridEditBar: View {
             HStack(spacing: 8) {
                 if let active = draft.active {
                     if let index = active.insertIndex {
-                        Label("新增第 \(index + 1) 行", systemImage: "plus.square")
+                        Label((AppLanguage.english ? "New row \(index + 1)" : "新增第 \(index + 1) 行"), systemImage: "plus.square")
                     } else {
-                        Label("编辑 \(draft.columns[active.column].name)", systemImage: "pencil")
+                        Label((AppLanguage.english ? "Edit \(draft.columns[active.column].name)" : "编辑 \(draft.columns[active.column].name)"), systemImage: "pencil")
                     }
                 } else {
                     Label(ui("跨页草稿"), systemImage: "square.stack")
                 }
-                Text("修改 \(draft.changes.count) 行 / \(draft.changedCellCount) 格 · 新增 \(draft.inserts.count) 行")
+                Text((AppLanguage.english ? "\(draft.changes.count) rows / \(draft.changedCellCount) cells edited · \(draft.inserts.count) added" : "修改 \(draft.changes.count) 行 / \(draft.changedCellCount) 格 · 新增 \(draft.inserts.count) 行"))
                     .foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 if draft.saving { ProgressView().controlSize(.small) }

@@ -38,7 +38,7 @@ private final class BatchJobsState: ObservableObject {
         do {
             try BatchStore.shared.save(draft)
             load()
-            if !dirty { message = "已保存「\(draft.name)」。" }
+            if !dirty { message = (AppLanguage.english ? "Saved “\(draft.name)”." : "已保存「\(draft.name)」。") }
         } catch { message = error.localizedDescription }
     }
 
@@ -120,7 +120,7 @@ struct BatchJobsView: View {
                 Button(ui("运行"), role: .destructive) { execute() }
                 Button(ui("取消"), role: .cancel) {}
             } message: {
-                Text("\(model.draft?.name ?? "") · \(model.draft?.steps.count ?? 0) 步\n将在绑定的连接上依次运行。已完成步骤不会因后续失败而撤销。")
+                Text((AppLanguage.english ? "\(model.draft?.name ?? "") · \(model.draft?.steps.count ?? 0) steps\nRuns in order on the linked connection. Later failures do not undo completed steps." : "\(model.draft?.name ?? "") · \(model.draft?.steps.count ?? 0) 步\n将在绑定的连接上依次运行。已完成步骤不会因后续失败而撤销。"))
             }
     }
 
@@ -148,7 +148,7 @@ struct BatchJobsView: View {
                     .frame(minWidth: 500)
             } else {
                 ContentUnavailableView(ui("选择或新建作业"), systemImage: "list.bullet.rectangle",
-                                       description: Text("使用当前连接创建一组有序的 SQL 与 CSV 步骤。"))
+                                       description: Text(ui("使用当前连接创建一组有序的 SQL 与 CSV 步骤。")))
                     .frame(minWidth: 500)
             }
         }
@@ -161,7 +161,7 @@ struct BatchJobsView: View {
                 List(model.inventory.runs, selection: $model.selectedRun) { run in
                     VStack(alignment: .leading, spacing: 4) {
                             Text(run.jobName).lineLimit(1)
-                            Text("\(run.scheduled == nil ? ui("手动") : ui("定时")) · \(run.status.title) · \(run.started.formatted(date: .abbreviated, time: .standard))")
+                            Text("\(run.scheduled == nil ? ui("手动") : ui("定时")) · \(run.status.title) · \(run.started.formatted(AppLanguage.dateTime))")
                             .font(.caption).foregroundStyle(.secondary)
                     }.tag(run.id)
                 }
@@ -172,8 +172,8 @@ struct BatchJobsView: View {
                         Text(run.jobName).font(.headline)
                         Text(run.destination.title).foregroundStyle(.secondary)
                         if let occurrence = run.scheduled {
-                            Text(occurrence.count == 1 ? "计划时间：\(occurrence.first.formatted(date: .abbreviated, time: .standard))" :
-                                "计划时间：\(occurrence.first.formatted()) → \(occurrence.last.formatted())（\(occurrence.count) 次）")
+                            Text(occurrence.count == 1 ? (AppLanguage.english ? "Scheduled: \(occurrence.first.formatted(AppLanguage.dateTime))" : "计划时间：\(occurrence.first.formatted(AppLanguage.dateTime))") :
+                                (AppLanguage.english ? "Scheduled: \(occurrence.first.formatted(AppLanguage.dateTime)) → \(occurrence.last.formatted(AppLanguage.dateTime)) (\(occurrence.count) runs)" : "计划时间：\(occurrence.first.formatted(AppLanguage.dateTime)) → \(occurrence.last.formatted(AppLanguage.dateTime))（\(occurrence.count) 次）"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Text("\(run.status.title) · \(run.message)")
@@ -212,7 +212,7 @@ struct BatchJobsView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(job.name)
                             if let rule = model.inventory.schedules.first(where: { $0.jobID == job.id }), rule.enabled {
-                                Text(rule.nextFire.map { "下次：\($0.formatted(date: .abbreviated, time: .shortened))" } ?? "单次计划已结束")
+                                Text(rule.nextFire.map { (AppLanguage.english ? "Next: \($0.formatted(AppLanguage.dateTime))" : "下次：\($0.formatted(AppLanguage.dateTime))") } ?? ui("单次计划已结束"))
                                     .font(.caption).foregroundStyle(.secondary)
                             } else { Text(ui("未启用计划")).font(.caption).foregroundStyle(.secondary) }
                         }.tag(job.id)
@@ -246,12 +246,12 @@ struct BatchJobsView: View {
                     Text(ui("每 7 天")).tag(10_080)
                 }
             }.disabled(model.busy)
-            Text("用户登录期间可在主窗口关闭时运行。超过 90 秒的历史触发会记录为错过，不会补跑。")
+            Text(ui("用户登录期间可在主窗口关闭时运行。超过 90 秒的历史触发会记录为错过，不会补跑。"))
                 .font(.caption).foregroundStyle(.secondary)
             if job.destination.engine == .postgres {
                 Divider()
                 Text(ui("PostgreSQL 后台凭据")).font(.subheadline.bold())
-                Text("用当前连接的密码显式授权。钥匙串缺少密码、已锁定或拒绝访问时，运行历史会记录失败。")
+                Text(ui("用当前连接的密码显式授权。钥匙串缺少密码、已锁定或拒绝访问时，运行历史会记录失败。"))
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button(ui("将当前密码授权给后台")) { authorizeJob(job) }.disabled(destination != job.destination || model.busy)
@@ -274,7 +274,7 @@ struct BatchJobsView: View {
         model.busy = true
         Task { @MainActor in
             defer { model.busy = false }
-            do { try await authorize(job); model.message = "密码已保存到钥匙串，用于此作业的后台运行。" }
+            do { try await authorize(job); model.message = ui("密码已保存到钥匙串，用于此作业的后台运行。") }
             catch { model.message = error.localizedDescription }
         }
     }
@@ -307,7 +307,7 @@ struct BatchJobsView: View {
     private func execute() {
         guard let job = model.draft, canRun(job), !model.dirty else { return }
         model.busy = true
-        model.message = "运行「\(job.name)」…"
+        model.message = (AppLanguage.english ? "Running “\(job.name)”…" : "运行「\(job.name)」…")
         Task { @MainActor in
             defer { model.busy = false }
             do {
@@ -315,7 +315,7 @@ struct BatchJobsView: View {
                 model.load()
                 model.selectedRun = result.id
                 model.panel = .history
-                model.message = "作业\(result.status.title)。"
+                model.message = (AppLanguage.english ? "Job: \(result.status.title)" : "作业\(result.status.title)。")
             } catch {
                 model.load()
                 model.message = error.localizedDescription
@@ -331,21 +331,21 @@ private struct BatchJobEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             TextField(ui("作业名称"), text: $job.name).textFieldStyle(.roundedBorder)
-            Text("绑定连接：\(job.destination.title)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            Toggle("某一步失败后停止（取消则继续后续步骤）", isOn: $job.stopOnError)
+            Text((AppLanguage.english ? "Linked connection: \(job.destination.title)" : "绑定连接：\(job.destination.title)")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Toggle(ui("某一步失败后停止（取消则继续后续步骤）"), isOn: $job.stopOnError)
             Divider()
             HSplitView {
                 VStack(alignment: .leading) {
                     List(selection: $selectedStep) {
                         ForEach(Array(job.steps.enumerated()), id: \.element.id) { offset, step in
-                            Label("\(offset + 1). \(step.kind.rawValue)", systemImage: step.kind == .sql ? "terminal" : step.kind == .importCSV ? "square.and.arrow.down" : "square.and.arrow.up")
+                            Label("\(offset + 1). \(ui(step.kind.rawValue))", systemImage: step.kind == .sql ? "terminal" : step.kind == .importCSV ? "square.and.arrow.down" : "square.and.arrow.up")
                                 .tag(step.id)
                         }
                     }
                     HStack(spacing: 8) {
                         Menu(ui("添加步骤"), systemImage: "plus") {
                             ForEach(BatchStep.Kind.allCases, id: \.self) { kind in
-                                Button(kind.rawValue) {
+                                Button(ui(kind.rawValue)) {
                                     let step = BatchStep(kind: kind, schema: job.destination.engine == .sqlite ? "main" : "public")
                                     job.steps.append(step)
                                     selectedStep = step.id
@@ -391,7 +391,7 @@ private struct BatchStepEditor: View {
             if step.kind == .importCSV {
                 TextField(ui("目标 Schema"), text: $step.schema).disabled(sqlite)
                 TextField(ui("目标表（精确名称）"), text: $step.table)
-                Text("CSV 首行必须包含列名；单次导入失败会回滚。")
+                Text(ui("CSV 首行必须包含列名；单次导入失败会回滚。"))
                     .font(.caption).foregroundStyle(.secondary)
             } else {
                 Text(step.kind == .sql ? ui("SQL 语句") : ui("只读导出查询")).font(.caption).foregroundStyle(.secondary)

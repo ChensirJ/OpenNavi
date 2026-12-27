@@ -26,7 +26,7 @@ struct BatchSchedule: Identifiable, Codable, Equatable {
     func validate() throws {
         guard (0...43_200).contains(repeatMinutes), (0...32_503_680_000).contains(firstFire.timeIntervalSince1970),
               nextFire.map({ (0...32_503_680_000).contains($0.timeIntervalSince1970) }) != false else {
-            throw DatabaseError(message: "开始时间或重复间隔不合法（最多 30 天）。")
+            throw DatabaseError(message: ui("开始时间或重复间隔不合法（最多 30 天）。"))
         }
     }
 
@@ -100,7 +100,7 @@ struct SchedulerKeychain {
     }
 
     func save(_ password: String, for job: BatchJob) throws {
-        guard !password.isEmpty else { throw DatabaseError(message: "请先用密码连接 PostgreSQL，再授权后台执行。") }
+        guard !password.isEmpty else { throw DatabaseError(message: ui("请先用密码连接 PostgreSQL，再授权后台执行。")) }
         let value = Data(password.utf8)
         let query = query(for: job)
         let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: value] as CFDictionary)
@@ -109,7 +109,7 @@ struct SchedulerKeychain {
             attributes.removeValue(forKey: kSecMatchSearchList as String)
             if let keychain { attributes[kSecUseKeychain as String] = keychain }
             attributes[kSecValueData as String] = value
-            attributes[kSecAttrLabel as String] = "数据库工作台 · \(job.name)"
+            attributes[kSecAttrLabel as String] = (AppLanguage.english ? "OpenNavi · \(job.name)" : "数据库工作台 · \(job.name)")
             let creation = SecItemAdd(attributes as CFDictionary, nil)
             guard creation == errSecSuccess else { throw Self.failure(creation) }
         } else if status != errSecSuccess { throw Self.failure(status) }
@@ -128,17 +128,17 @@ struct SchedulerKeychain {
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess else { throw Self.failure(status) }
         guard let data = result as? Data, let password = String(data: data, encoding: .utf8), !password.isEmpty else {
-            throw DatabaseError(message: "钥匙串中的后台凭据格式无效，请重新授权。")
+            throw DatabaseError(message: ui("钥匙串中的后台凭据格式无效，请重新授权。"))
         }
         return password
     }
 
     private static func failure(_ status: OSStatus) -> DatabaseError {
         switch status {
-        case errSecItemNotFound: return DatabaseError(message: "后台凭据不可用：钥匙串中没有此作业的密码，请在计划页授权。")
+        case errSecItemNotFound: return DatabaseError(message: ui("后台凭据不可用：钥匙串中没有此作业的密码，请在计划页授权。"))
         case errSecInteractionNotAllowed, errSecAuthFailed:
-            return DatabaseError(message: "后台凭据不可用：钥匙串已锁定或此程序没有读取权限（\(status)）。")
-        default: return DatabaseError(message: "后台凭据不可用：钥匙串返回错误 \(status)。")
+            return DatabaseError(message: (AppLanguage.english ? "Keychain locked or access denied (\(status))." : "后台凭据不可用：钥匙串已锁定或此程序没有读取权限（\(status)）。"))
+        default: return DatabaseError(message: (AppLanguage.english ? "Keychain error \(status)." : "后台凭据不可用：钥匙串返回错误 \(status)。"))
         }
     }
 }
@@ -154,12 +154,12 @@ enum ScheduledBatchWorker {
                     switch job.destination.engine {
                 case .sqlite:
                     guard job.destination.address.count == 1, let path = job.destination.address.first, path.hasPrefix("/") else {
-                        throw DatabaseError(message: "SQLite 作业绑定地址无效。")
+                        throw DatabaseError(message: ui("SQLite 作业绑定地址无效。"))
                     }
                     return .sqlite(try Database(url: URL(fileURLWithPath: path)))
                 case .postgres:
                     let address = job.destination.address
-                    guard address.count == 5 else { throw DatabaseError(message: "PostgreSQL 作业绑定地址无效。") }
+                    guard address.count == 5 else { throw DatabaseError(message: ui("PostgreSQL 作业绑定地址无效。")) }
                     let password = try keychain.password(for: job)
                     let settings = PostgresSettings(host: address[0], port: address[1], database: address[2], user: address[3],
                                                     password: password, sslMode: address[4])
@@ -182,7 +182,7 @@ struct BatchLaunchAgent {
     var keychain: URL? = nil
 
     static func current() throws -> BatchLaunchAgent {
-        guard let executable = Bundle.main.executableURL else { throw DatabaseError(message: "无法定位后台程序。") }
+        guard let executable = Bundle.main.executableURL else { throw DatabaseError(message: ui("无法定位后台程序。")) }
         let agents = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents", isDirectory: true)
         return BatchLaunchAgent(label: label, executable: executable, storeDirectory: BatchStore.shared.directory,
                                 configuration: agents.appendingPathComponent("\(label).plist"))
@@ -195,7 +195,7 @@ struct BatchLaunchAgent {
 
     func install() throws {
         let files = FileManager.default
-        guard files.isExecutableFile(atPath: executable.path) else { throw DatabaseError(message: "后台程序不可执行。") }
+        guard files.isExecutableFile(atPath: executable.path) else { throw DatabaseError(message: ui("后台程序不可执行。")) }
         let config = try plist()
         let onDisk = try? Data(contentsOf: configuration)
         let loaded = isLoaded()
@@ -205,17 +205,17 @@ struct BatchLaunchAgent {
         if loaded { try stop() }
         try config.write(to: configuration, options: .atomic)
         let (status, output) = try launchctl(["bootstrap", domain, configuration.path])
-        guard status == 0 else { throw DatabaseError(message: "无法启动后台调度：\(output)") }
+        guard status == 0 else { throw DatabaseError(message: (AppLanguage.english ? "Cannot start scheduler: \(output)" : "无法启动后台调度：\(output)")) }
     }
 
     func stop() throws {
         if !isLoaded() { return }
         guard let lease = try BatchStore(directory: storeDirectory).schedulerLease() else {
-            throw DatabaseError(message: "后台作业正在运行，请等它结束再停止调度。")
+            throw DatabaseError(message: ui("后台作业正在运行，请等它结束再停止调度。"))
         }
         try withExtendedLifetime(lease) {
             let (status, output) = try launchctl(["bootout", service])
-            guard status == 0 else { throw DatabaseError(message: "无法停止后台调度：\(output)") }
+            guard status == 0 else { throw DatabaseError(message: (AppLanguage.english ? "Cannot stop scheduler: \(output)" : "无法停止后台调度：\(output)")) }
         }
     }
 

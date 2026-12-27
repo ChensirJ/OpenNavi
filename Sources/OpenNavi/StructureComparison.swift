@@ -8,7 +8,7 @@ struct SchemaColumn: Equatable {
     let special: String
 
     var summary: String {
-        [type.isEmpty ? "（无类型声明）" : type, notNull ? "NOT NULL" : nil,
+        [type.isEmpty ? ui("（无类型声明）") : type, notNull ? "NOT NULL" : nil,
          defaultSQL.map { "DEFAULT \($0)" }, special.isEmpty ? nil : special].compactMap { $0 }.joined(separator: " ")
     }
 
@@ -74,7 +74,7 @@ struct StructureChange: Identifiable {
 
 enum StructureComparison {
     static func compare(source: SchemaSnapshot, target: SchemaSnapshot) throws -> [StructureChange] {
-        guard source.engine == target.engine else { throw DatabaseError(message: "只支持同一种数据库引擎之间的结构比较。") }
+        guard source.engine == target.engine else { throw DatabaseError(message: ui("只支持同一种数据库引擎之间的结构比较。")) }
         let sourceTables = Dictionary(uniqueKeysWithValues: source.tables.map { ($0.name, $0) })
         let targetTables = Dictionary(uniqueKeysWithValues: target.tables.map { ($0.name, $0) })
         return Set(sourceTables.keys).union(targetTables.keys).sorted().flatMap { name -> [StructureChange] in
@@ -82,18 +82,18 @@ enum StructureComparison {
             switch (sourceTables[name], targetTables[name]) {
             case (.some(let origin), .none):
                 let create = createTable(origin, target: target, sourceSchema: source.schema)
-                let addition = StructureChange(table: name, title: "新增表", source: "\(origin.columns.count) 个列", target: nil,
+                let addition = StructureChange(table: name, title: ui("新增表"), source: (AppLanguage.english ? "\(origin.columns.count) columns" : "\(origin.columns.count) 个列"), target: nil,
                                                steps: create.map { [step(20, $0)] } ?? [],
-                                               notice: create == nil ? "此表的定义需要人工迁移。" : nil, createsTable: true)
+                                               notice: create == nil ? ui("此表的定义需要人工迁移。") : nil, createsTable: true)
                 // Only offer an index for a missing table when the table has an available creation plan.
                 let indexes = origin.indexes.filter { !$0.constraintBacked }.map { index in
                     indexChange(index, nil, table: name, target: target, requiresTable: create != nil, newTable: true)
                 }
                 return [addition] + indexes
             case (.none, .some(let existing)):
-                return [StructureChange(table: name, title: "删除目标表", source: nil, target: "\(existing.columns.count) 个列",
+                return [StructureChange(table: name, title: ui("删除目标表"), source: nil, target: (AppLanguage.english ? "\(existing.columns.count) columns" : "\(existing.columns.count) 个列"),
                                         steps: existing.restricted ? [] : [step(90, "DROP TABLE \(table)")],
-                                        notice: "删除表及其所有数据；请核查依赖关系。", destructive: true)]
+                                        notice: ui("删除表及其所有数据；请核查依赖关系。"), destructive: true)]
             case (.some(let origin), .some(let existing)):
                 return compareTable(origin, existing, source: source, target: target)
             default: return []
@@ -107,7 +107,7 @@ enum StructureComparison {
         let steps = picked.flatMap(\.steps).enumerated().sorted {
             $0.element.phase == $1.element.phase ? $0.offset < $1.offset : $0.element.phase < $1.element.phase
         }.map { $0.element.sql }
-        return (["-- 方向：将目标结构调整为源结构。请确认目标连接和依赖关系。", "BEGIN;"] + steps + ["COMMIT;"])
+        return ([ui("-- 方向：将目标结构调整为源结构。请确认目标连接和依赖关系。"), "BEGIN;"] + steps + ["COMMIT;"])
             .joined(separator: "\n\n") + "\n"
     }
 
@@ -135,7 +135,7 @@ enum StructureComparison {
             var note: String?
             switch (from, to) {
             case (.some(let desired), .none):
-                title = "新增列 · \(columnName)"
+                title = (AppLanguage.english ? "Add column · \(columnName)" : "新增列 · \(columnName)")
                 let inPrimaryKey = sourceTable.primaryKey?.columns.contains(columnName) == true
                 let sqliteCanAdd = !inPrimaryKey && sqliteCanAddColumn(desired)
                 if !restricted, desired.special.isEmpty,
@@ -143,15 +143,15 @@ enum StructureComparison {
                     sql = [step(30, "ALTER TABLE \(table) ADD COLUMN \(desired.definition(sqlite: target.engine == .sqlite, mysql: target.engine == .mysql))")]
                 }
             case (.none, .some(let old)):
-                title = "删除目标列 · \(columnName)"
+                title = (AppLanguage.english ? "Drop target column · \(columnName)" : "删除目标列 · \(columnName)")
                 let inPrimaryKey = targetTable.primaryKey?.columns.contains(columnName) == true
                 if !restricted, old.special.isEmpty, !(target.engine == .sqlite && inPrimaryKey) {
                     let colId = target.engine == .mysql ? MySQL.identifier(columnName) : column
                     sql = [step(65, "ALTER TABLE \(table) DROP COLUMN \(colId)")]
-                    note = "此操作会删除该列的数据；目标存在依赖对象时可能失败。"
+                    note = ui("此操作会删除该列的数据；目标存在依赖对象时可能失败。")
                 }
             case (.some(let desired), .some(let old)):
-                title = "修改列 · \(columnName)"
+                title = (AppLanguage.english ? "Alter column · \(columnName)" : "修改列 · \(columnName)")
                 if !restricted, target.engine == .mysql, desired.special.isEmpty, old.special.isEmpty {
                     sql = [step(41, "ALTER TABLE \(table) MODIFY COLUMN \(desired.definition(mysql: true))")]
                 } else if !restricted, target.engine == .postgres, desired.special.isEmpty, old.special.isEmpty,
@@ -160,7 +160,7 @@ enum StructureComparison {
                     if desired.type != old.type {
                         if old.defaultSQL != nil { sql.append(step(40, "\(prefix) DROP DEFAULT")) }
                         sql.append(step(41, "\(prefix) TYPE \(desired.type)"))
-                        note = "类型变更依赖 PostgreSQL 的隐式转换，复杂转换需人工添加 USING。"
+                        note = ui("类型变更依赖 PostgreSQL 的隐式转换，复杂转换需人工添加 USING。")
                     }
                     if desired.defaultSQL != old.defaultSQL || (desired.type != old.type && desired.defaultSQL != nil) {
                         if let value = desired.defaultSQL { sql.append(step(42, "\(prefix) SET DEFAULT \(value)")) }
@@ -170,7 +170,7 @@ enum StructureComparison {
                 }
             default: continue
             }
-            if sql.isEmpty { note = target.engine == .sqlite ? "此变更需重建表或人工迁移。" : "此列定义需要人工迁移。" }
+            if sql.isEmpty { note = target.engine == .sqlite ? ui("此变更需重建表或人工迁移。") : ui("此列定义需要人工迁移。") }
             result.append(StructureChange(table: name, title: title, source: from?.summary, target: to?.summary,
                                           steps: sql, notice: note, destructive: from == nil))
         }
@@ -182,9 +182,9 @@ enum StructureComparison {
                     sql.append(step(70, "ALTER TABLE \(table) ADD CONSTRAINT \(Database.identifier(keyName)) \(definition)"))
                 }
             }
-            result.append(StructureChange(table: name, title: "主键变更", source: sourceTable.primaryKey?.summary,
+            result.append(StructureChange(table: name, title: ui("主键变更"), source: sourceTable.primaryKey?.summary,
                                           target: targetTable.primaryKey?.summary, steps: sql,
-                                          notice: sql.isEmpty ? "此主键变更需要人工迁移；SQLite 通常需要重建表。" : "请确认主键列及引用约束均已满足。",
+                                          notice: sql.isEmpty ? ui("此主键变更需要人工迁移；SQLite 通常需要重建表。") : ui("请确认主键列及引用约束均已满足。"),
                                           destructive: targetTable.primaryKey != nil))
         }
         let originIndexes = Dictionary(uniqueKeysWithValues: sourceTable.indexes.map { ($0.name, $0) })
@@ -195,10 +195,10 @@ enum StructureComparison {
             if from != to { result.append(indexChange(from, to, table: name, target: target, requiresTable: !restricted)) }
         }
         if sourceTable.otherConstraints != targetTable.otherConstraints || sourceTable.properties != targetTable.properties {
-            result.append(StructureChange(table: name, title: "表属性或其他约束变更",
+            result.append(StructureChange(table: name, title: ui("表属性或其他约束变更"),
                                           source: ([sourceTable.properties] + sourceTable.otherConstraints).joined(separator: "\n"),
                                           target: ([targetTable.properties] + targetTable.otherConstraints).joined(separator: "\n"),
-                                          steps: [], notice: "表选项及非主键约束仅供人工核对。"))
+                                          steps: [], notice: ui("表选项及非主键约束仅供人工核对。")))
         }
         return result
     }
@@ -218,9 +218,9 @@ enum StructureComparison {
             if existing != nil { sql.append(step(10, "DROP INDEX \(qualified(target.schema, name))")) }
             if let creation { sql.append(step(80, creation)) }
         }
-        let prefix = existing == nil ? "新增索引" : (source == nil ? "删除目标索引" : "修改索引")
+        let prefix = existing == nil ? ui("新增索引") : (source == nil ? ui("删除目标索引") : ui("修改索引"))
         return StructureChange(table: table, title: "\(prefix) · \(name)", source: source?.definition, target: existing?.definition,
-                               steps: sql, notice: sql.isEmpty ? "依赖约束或索引定义不能自动生成。" : (newTable ? "同时勾选对应的新增表。" : nil),
+                               steps: sql, notice: sql.isEmpty ? ui("依赖约束或索引定义不能自动生成。") : (newTable ? ui("同时勾选对应的新增表。") : nil),
                                requiresNewTable: newTable)
     }
 

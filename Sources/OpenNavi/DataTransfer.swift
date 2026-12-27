@@ -115,7 +115,7 @@ enum DataTransferEngine {
         let destination: Dest
         switch targetKind {
         case .sqlite:
-            guard let sqliteURL else { throw DatabaseError(message: "请选择目标 SQLite 文件。") }
+            guard let sqliteURL else { throw DatabaseError(message: ui("请选择目标 SQLite 文件。")) }
             destination = .sqlite(try Database(url: sqliteURL, create: true))
         case .postgres:
             destination = .postgres(try Postgres(settings: postgresTarget))
@@ -133,11 +133,11 @@ enum DataTransferEngine {
                 let cols = try await readSchema(table)
                 let data = options.includeData ? try await readRows(table, options.rowLimitPerTable) : QueryResult()
                 guard !data.truncated, data.rows.count <= options.rowLimitPerTable else {
-                    throw DatabaseError(message: "源数据超过传输上限，未修改目标表。")
+                    throw DatabaseError(message: ui("源数据超过传输上限，未修改目标表。"))
                 }
                 guard !cols.isEmpty, !options.includeData || (data.columns == cols.map(\.name) &&
                     data.rows.allSatisfy({ $0.count == cols.count })) else {
-                    throw DatabaseError(message: "源表结构与数据不一致。")
+                    throw DatabaseError(message: ui("源表结构与数据不一致。"))
                 }
                 func qualified(_ name: String) -> String {
                     (cleanSchema.isEmpty || targetKind == .sqlite ? "" : quoteId(cleanSchema) + ".") + quoteId(name)
@@ -156,7 +156,7 @@ enum DataTransferEngine {
                         if options.dropExisting, case .sqlite(let db) = destination {
                             let name = ResultExporter.sqlLiteral(table.name)
                             let refs = try db.run("SELECT 1 FROM sqlite_schema AS s, pragma_foreign_key_list(s.name) AS f WHERE s.type='table' AND f.\"table\" = \(name) COLLATE NOCASE LIMIT 1")
-                            guard refs.rows.isEmpty else { throw DatabaseError(message: "不能替换存在外键引用的表。") }
+                            guard refs.rows.isEmpty else { throw DatabaseError(message: ui("不能替换存在外键引用的表。")) }
                         }
                         if options.dropExisting { try destination.run("DROP TABLE IF EXISTS \(target)") }
                     }
@@ -175,7 +175,7 @@ enum DataTransferEngine {
                             let markers = "(" + Array(repeating: "?", count: cols.count).joined(separator: ",") + ")"
                             let sql = insert + Array(repeating: markers, count: chunk.count).joined(separator: ",")
                             guard try db.executePrepared(sql, chunk.flatMap { $0 }) == chunk.count else {
-                                throw DatabaseError(message: "写入行数不符。")
+                                throw DatabaseError(message: ui("写入行数不符。"))
                             }
                         } else {
                             let tuples = chunk.map { "(" + $0.map(ResultExporter.sqlLiteral).joined(separator: ", ") + ")" }
@@ -189,7 +189,7 @@ enum DataTransferEngine {
                     case .postgres(let db): count = try db.run(check)
                     case .mysql(let db): count = try db.run(check)
                     }
-                    guard count.rows == [[String(data.rows.count)]] else { throw DatabaseError(message: "目标行数校验失败。") }
+                    guard count.rows == [[String(data.rows.count)]] else { throw DatabaseError(message: ui("目标行数校验失败。")) }
                     try Task.checkCancellation()
                     try destination.run("COMMIT")
                     inTransaction = false
@@ -205,7 +205,7 @@ enum DataTransferEngine {
                             if !existing.rows.isEmpty {
                                 let refs = try db.run("SELECT 1 FROM information_schema.KEY_COLUMN_USAGE WHERE REFERENCED_TABLE_SCHEMA = \(schema) AND REFERENCED_TABLE_NAME = \(literal(table.name)) LIMIT 1")
                                 guard existing.rows == [["InnoDB"]], refs.rows.isEmpty else {
-                                    throw DatabaseError(message: "仅允许替换无外键引用的 InnoDB 表。")
+                                    throw DatabaseError(message: ui("仅允许替换无外键引用的 InnoDB 表。"))
                                 }
                                 rename = "\(target) TO \(qualified("_on_backup_" + suffix)), "
                             }
@@ -267,7 +267,7 @@ struct DataTransferView: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Label(ui("跨库数据传输"), systemImage: "arrow.triangle.2.circlepath.doc.on.clipboard").font(.title3.weight(.semibold))
-                Text("源：\(sourceEngine.rawValue) · \(sourceLabel)").font(.caption).foregroundStyle(.secondary)
+                Text((AppLanguage.english ? "Source: \(sourceEngine.rawValue) · \(sourceLabel)" : "源：\(sourceEngine.rawValue) · \(sourceLabel)")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button(ui("关闭")) { dismiss() }
             }
@@ -278,7 +278,7 @@ struct DataTransferView: View {
                 // Left: Source table checklist
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("选择要迁移的表（\(vm.selectedTables.count)/\(tables.count)）").font(.headline)
+                        Text((AppLanguage.english ? "Select tables (\(vm.selectedTables.count)/\(tables.count))" : "选择要迁移的表（\(vm.selectedTables.count)/\(tables.count)）")).font(.headline)
                         Spacer()
                         Button(ui("全选")) { vm.selectedTables = Set(tables) }.buttonStyle(.borderless)
                         Button(ui("全不选")) { vm.selectedTables = [] }.buttonStyle(.borderless)
@@ -300,16 +300,16 @@ struct DataTransferView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Picker(ui("目标引擎"), selection: $vm.targetKind) {
                             ForEach(DataTransferTargetKind.allCases) { kind in
-                                Text(kind.rawValue).tag(kind)
+                                Text(ui(kind.rawValue)).tag(kind)
                             }
                         }.pickerStyle(.segmented)
 
-                        GroupBox("目标连接配置") {
+                        GroupBox(ui("目标连接配置")) {
                             VStack(alignment: .leading, spacing: 10) {
                                 switch vm.targetKind {
                                 case .sqlite:
                                     HStack {
-                                        TextField("目标 SQLite 文件路径（不存在将自动新建）", text: $vm.sqlitePath)
+                                        TextField(ui("目标 SQLite 文件路径（不存在将自动新建）"), text: $vm.sqlitePath)
                                             .textFieldStyle(.roundedBorder)
                                         Button(ui("选择…")) { chooseSQLiteTarget() }
                                     }
@@ -331,7 +331,7 @@ struct DataTransferView: View {
                                     Form {
                                         TextField(ui("主机"), text: $vm.mysqlTarget.host)
                                         TextField(ui("端口"), text: $vm.mysqlTarget.port)
-                                        TextField("目标数据库", text: $vm.mysqlTarget.database)
+                                        TextField(ui("目标数据库"), text: $vm.mysqlTarget.database)
                                         TextField(ui("用户名"), text: $vm.mysqlTarget.user)
                                         SecureField(ui("密码"), text: $vm.mysqlTarget.password)
                                     }
@@ -339,10 +339,10 @@ struct DataTransferView: View {
                             }.padding(6)
                         }
 
-                        GroupBox("迁移选项") {
+                        GroupBox(ui("迁移选项")) {
                             VStack(alignment: .leading, spacing: 6) {
-                                Toggle("同时迁移表数据（超过 50,000 行则跳过整表）", isOn: $vm.includeData)
-                                Toggle("替换已有表（MySQL 保留旧表为 _on_backup_*）", isOn: $vm.dropExisting)
+                                Toggle(ui("同时迁移表数据（超过 50,000 行则跳过整表）"), isOn: $vm.includeData)
+                                Toggle(ui("替换已有表（MySQL 保留旧表为 _on_backup_*）"), isOn: $vm.dropExisting)
                             }.padding(6)
                         }
 
@@ -351,7 +351,7 @@ struct DataTransferView: View {
                         }
 
                         if let report = vm.report {
-                            GroupBox("迁移报告（共写入 \(report.totalRows) 行，失败 \(report.failedCount) 张表）") {
+                            GroupBox((AppLanguage.english ? "Transfer report · \(report.totalRows) rows written, \(report.failedCount) tables failed" : "迁移报告（共写入 \(report.totalRows) 行，失败 \(report.failedCount) 张表）")) {
                                 VStack(alignment: .leading, spacing: 6) {
                                     ForEach(report.items) { item in
                                         HStack {
@@ -362,7 +362,7 @@ struct DataTransferView: View {
                                             if let err = item.error {
                                                 Text(err).font(.caption2).foregroundStyle(.red).lineLimit(1)
                                             } else {
-                                                Text("\(item.rowsTransferred) 行").font(.caption).foregroundStyle(.secondary)
+                                                Text((AppLanguage.english ? "\(item.rowsTransferred) rows" : "\(item.rowsTransferred) 行")).font(.caption).foregroundStyle(.secondary)
                                             }
                                         }
                                     }

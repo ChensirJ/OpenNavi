@@ -24,11 +24,11 @@ struct MySQLSettings: Codable, Hashable, Sendable {
 
     func validateConnectionParameters() throws {
         guard let port = UInt16(port), port > 0, !host.isEmpty, !user.isEmpty else {
-            throw DatabaseError(message: "请填写主机、用户名及有效端口。")
+            throw DatabaseError(message: ui("请填写主机、用户名及有效端口。"))
         }
         try sshTunnel?.validate()
         guard connectionParameters.allSatisfy({ !$0.contains("\0") }) else {
-            throw DatabaseError(message: "连接参数包含无效字符。")
+            throw DatabaseError(message: ui("连接参数包含无效字符。"))
         }
     }
 }
@@ -49,7 +49,7 @@ final class MySQL {
         }
         guard let handle = mysql_init(nil) else {
             self.tunnel?.close()
-            throw DatabaseError(message: "无法分配 MySQL 连接。")
+            throw DatabaseError(message: ui("无法分配 MySQL 连接。"))
         }
         self.handle = handle
         let flags = UInt(CLIENT_MULTI_STATEMENTS)
@@ -166,20 +166,20 @@ final class MySQL {
         var conditions: [String] = []
         if !filter.isEmpty {
             let fields = try run("SELECT COLUMN_NAME FROM information_schema.columns WHERE \(metadataFilter(table)) ORDER BY ORDINAL_POSITION", limit: 4096).rows.compactMap { $0[0] }
-            guard !fields.isEmpty else { throw DatabaseError(message: "无法读取表字段。") }
+            guard !fields.isEmpty else { throw DatabaseError(message: ui("无法读取表字段。")) }
             let needle = Self.textLiteral(filter)
             let terms = fields.map { "LOCATE(LOWER(\(needle)),LOWER(COALESCE(CAST(\(Self.identifier($0)) AS CHAR), 'NULL'))) > 0" }
             conditions.append("(" + terms.joined(separator: " OR ") + ")")
         }
         if let prior {
             guard !keys.isEmpty, let row = before ? prior.rows.first : prior.rows.last else {
-                throw DatabaseError(message: "当前页没有可用的翻页位置。")
+                throw DatabaseError(message: ui("当前页没有可用的翻页位置。"))
             }
             var equal: [String] = []
             var alternatives: [String] = []
             for (name, ascending) in order {
                 guard let index = prior.columns.firstIndex(of: name), row.indices.contains(index) else {
-                    throw DatabaseError(message: "翻页字段已发生变化，请刷新。")
+                    throw DatabaseError(message: ui("翻页字段已发生变化，请刷新。"))
                 }
                 let col = Self.identifier(name)
                 let forward = ascending != before
@@ -220,7 +220,7 @@ final class MySQL {
     }
 
     func editSnapshot(_ object: DatabaseObject) throws -> TableSnapshot {
-        let columns = try editColumns(object); guard columns.contains(where: \.primary) else { throw DatabaseError(message: "此表没有主键，不能编辑。") }
+        let columns = try editColumns(object); guard columns.contains(where: \.primary) else { throw DatabaseError(message: ui("此表没有主键，不能编辑。")) }
         let result = try run("SELECT * FROM \(Self.qualified(object)) ORDER BY \(columns.filter(\.primary).map { Self.identifier($0.name) }.joined(separator: ", ")) LIMIT 1001")
         return TableSnapshot(object: object, columns: columns, rows: result.rows, sqliteTokens: nil, truncated: result.truncated)
     }
@@ -247,7 +247,7 @@ final class MySQL {
         _ = try run("START TRANSACTION")
         do {
             while let row = try rows.next() {
-                guard row.count == fields.count else { throw DatabaseError(message: "CSV 列数不一致。") }
+                guard row.count == fields.count else { throw DatabaseError(message: ui("CSV 列数不一致。")) }
                 let markers = Array(repeating: "?", count: fields.count).joined(separator: ", ")
                 _ = try executePrepared("INSERT INTO \(Self.qualified(object)) (\(names)) VALUES (\(markers))", row)
             }
@@ -270,19 +270,19 @@ final class MySQL {
             AND k.TABLE_NAME=c.TABLE_NAME AND k.COLUMN_NAME=c.COLUMN_NAME AND k.CONSTRAINT_NAME='PRIMARY'
             WHERE c.TABLE_SCHEMA=\(schema) AND c.TABLE_NAME=\(name) ORDER BY c.ORDINAL_POSITION
             """, limit: 4096)
-        guard !metadata.truncated else { throw DatabaseError(message: "列定义不完整。") }
+        guard !metadata.truncated else { throw DatabaseError(message: ui("列定义不完整。")) }
         let columns: [SyncColumn] = try metadata.rows.map { row in
             guard let name = row[0], let type = row[1], row[5] == "InnoDB",
                   row[2]?.contains(" GENERATED") == false, row[2]?.contains("INVISIBLE") == false,
                   !["binary","varbinary","bit","blob","tinyblob","mediumblob","longblob","geometry"].contains(row[4] ?? "") else {
-                throw DatabaseError(message: "同步仅支持无生成列、隐藏列和二进制列的 InnoDB 表。")
+                throw DatabaseError(message: ui("同步仅支持无生成列、隐藏列和二进制列的 InnoDB 表。"))
             }
             return SyncColumn(name: name, type: type, keyPosition: row[3].flatMap(Int.init))
         }
-        guard columns.contains(where: { $0.keyPosition != nil }) else { throw DatabaseError(message: "同步需要主键。") }
+        guard columns.contains(where: { $0.keyPosition != nil }) else { throw DatabaseError(message: ui("同步需要主键。")) }
         let result = try run("SELECT * FROM \(Self.qualified(table)) LIMIT \(SyncSnapshot.rowLimit + 1)", limit: SyncSnapshot.rowLimit)
         guard !result.truncated, result.columns == columns.map(\.name) else {
-            throw DatabaseError(message: "表超过 10,000 行或 32 MiB，或列定义已变化。")
+            throw DatabaseError(message: ui("表超过 10,000 行或 32 MiB，或列定义已变化。"))
         }
         return SyncSnapshot(engine: .mysql, table: table, columns: columns, rows: result.rows.map { $0.map { $0.map { .text(Data($0.utf8)) } ?? .null } })
     }
@@ -298,7 +298,7 @@ final class MySQL {
                         if let text = String(data: bytes, encoding: .utf8) { return text }
                     default: break
                     }
-                    throw DatabaseError(message: "不支持的 MySQL 同步值。")
+                    throw DatabaseError(message: ui("不支持的 MySQL 同步值。"))
                 })
             }
             _ = try run("COMMIT")
@@ -315,7 +315,7 @@ final class MySQL {
         }
         func failure() -> DatabaseError { DatabaseError(message: String(cString: mysql_stmt_error(stmt))) }
         guard mysql_stmt_prepare(stmt, sql, UInt(sql.utf8.count)) == 0 else { throw failure() }
-        guard mysql_stmt_param_count(stmt) == values.count else { throw DatabaseError(message: "参数数量不匹配。") }
+        guard mysql_stmt_param_count(stmt) == values.count else { throw DatabaseError(message: ui("参数数量不匹配。")) }
         for (i, value) in values.enumerated() {
             guard let value else { bindings[i].buffer_type = MYSQL_TYPE_NULL; continue }
             let bytes = Array(value.utf8CString)
@@ -327,7 +327,7 @@ final class MySQL {
         }
         guard !mysql_stmt_bind_named_param(stmt, &bindings, UInt32(values.count), nil),
               mysql_stmt_execute(stmt) == 0 else { throw failure() }
-        guard mysql_warning_count(db) == 0 else { throw DatabaseError(message: "MySQL 写入产生警告，已停止提交。") }
+        guard mysql_warning_count(db) == 0 else { throw DatabaseError(message: ui("MySQL 写入产生警告，已停止提交。")) }
         return Int64(bitPattern: mysql_stmt_affected_rows(stmt))
     }
 
@@ -335,7 +335,7 @@ final class MySQL {
         let keyword = object.isView ? "VIEW" : "TABLE"
         let result = try run("SHOW CREATE \(keyword) \(Self.qualified(object))")
         guard let row = result.rows.first, row.count >= 2, let ddl = row[1] else {
-            throw DatabaseError(message: "无法获取 \(object.label) 的 DDL。")
+            throw DatabaseError(message: (AppLanguage.english ? "Cannot get DDL for \(object.label)." : "无法获取 \(object.label) 的 DDL。"))
         }
         return ddl.hasSuffix(";") ? ddl : ddl + ";"
     }
@@ -359,7 +359,7 @@ extension MySQL: SQLDumpDriver {
             ORDER BY ORDINAL_POSITION
             """, limit: 4096)
         let names = info.rows.compactMap { $0[0] }.map(Self.identifier).joined(separator: ", ")
-        guard !info.truncated, !names.isEmpty else { throw DatabaseError(message: "无法读取可写列。") }
+        guard !info.truncated, !names.isEmpty else { throw DatabaseError(message: ui("无法读取可写列。")) }
         let target = Self.qualified(object)
         let prefix = "INSERT INTO \(target) (\(names)) VALUES ("
         guard mysql_query(db, "SELECT \(names) FROM \(target)") == 0, let result = mysql_use_result(db) else {
@@ -368,7 +368,7 @@ extension MySQL: SQLDumpDriver {
         defer { mysql_free_result(result) }
         var count = 0
         while let row = mysql_fetch_row(result) {
-            guard let lengths = mysql_fetch_lengths(result) else { throw DatabaseError(message: "无法获取字段长度。") }
+            guard let lengths = mysql_fetch_lengths(result) else { throw DatabaseError(message: ui("无法获取字段长度。")) }
             let values = (0..<Int(mysql_num_fields(result))).map { i -> String in
                 guard let ptr = row[i] else { return "NULL" }
                 let hex = "X'\(Data(bytes: ptr, count: Int(lengths[i])).dumpHex)'"
