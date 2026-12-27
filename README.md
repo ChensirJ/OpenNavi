@@ -189,3 +189,7 @@ The integration script expects those images locally, starts disposable instances
 - [Swift sources](Sources/OpenNavi) · [Tests](Tests/OpenNaviTests) · [Language catalog](Sources/OpenNavi/Language.swift)
 - [Local packaging](Scripts/package-macos.sh) and [verification](Scripts/verify-package.sh). Ad hoc signing is not Developer ID signing or notarization.
 - [MCP acceptance harness](Scripts/opennavi-mcp.py): restricted to a designated local PostgreSQL test table, not a general-purpose database endpoint.
+
+## License scope
+
+MITNC-1.1 applies only to original project material that the project copyright holder has authority to relicense. Third-party material, dependencies, and assets remain subject to their respective licenses. See [LICENSE](LICENSE).
