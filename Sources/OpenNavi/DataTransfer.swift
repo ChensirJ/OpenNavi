@@ -320,10 +320,12 @@ struct DataTransferView: View {
                                         TextField(ui("目标 Schema"), text: $vm.targetSchema)
                                         TextField(ui("用户名"), text: $vm.postgresTarget.user)
                                         SecureField(ui("密码"), text: $vm.postgresTarget.password)
-                                        WorkbenchChoice("TLS", selection: $vm.postgresTarget.sslMode, display: { Text(vm.postgresTarget.sslMode == "verify-full" ? ui("验证证书和主机名") : vm.postgresTarget.sslMode == "verify-ca" ? ui("验证证书") : ui("不加密（仅限本地）")) }) {
-                                            Text(ui("验证证书和主机名")).tag("verify-full")
+                                        WorkbenchChoice("TLS", selection: $vm.postgresTarget.sslMode, display: { Text(PostgresSettings.sslModeTitle(vm.postgresTarget.sslMode)) }) {
+                                            Text(ui("优先加密（不支持则明文）")).tag("prefer")
+                                            Text(ui("不加密")).tag("disable")
+                                            Text(ui("要求加密（不校验证书）")).tag("require")
                                             Text(ui("验证证书")).tag("verify-ca")
-                                            Text(ui("不加密（仅限本地）")).tag("disable")
+                                            Text(ui("验证证书和主机名")).tag("verify-full")
                                         }
                                     }
                                 case .mysql:

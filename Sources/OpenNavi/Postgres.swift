@@ -34,9 +34,20 @@ struct DatabaseObject: Hashable {
     let schema: String?
     let name: String
     let isView: Bool
+    var comment: String? = nil
 
     var label: String { schema.map { "\($0).\(name)" } ?? name }
     var qualifiedName: String { ([schema, name].compactMap { $0 }).map(Database.identifier).joined(separator: ".") }
+
+    static func == (lhs: DatabaseObject, rhs: DatabaseObject) -> Bool {
+        lhs.schema == rhs.schema && lhs.name == rhs.name && lhs.isView == rhs.isView
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(schema)
+        hasher.combine(name)
+        hasher.combine(isView)
+    }
 }
 
 struct PostgresSettings: Codable, Hashable, Sendable {
@@ -45,7 +56,7 @@ struct PostgresSettings: Codable, Hashable, Sendable {
     var database = "postgres"
     var user = NSUserName()
     var password = ""
-    var sslMode = "verify-full"
+    var sslMode = "prefer"
     var profileName: String?
     var profileIdentifier: UUID?
     var profileGroup: String?
@@ -62,15 +73,22 @@ struct PostgresSettings: Codable, Hashable, Sendable {
 
     var connectionParameters: [String] { [host, port, database, user, password, sslMode] }
 
+    static func sslModeTitle(_ mode: String) -> String {
+        switch mode {
+        case "verify-full": ui("验证证书和主机名")
+        case "verify-ca": ui("验证证书")
+        case "require": ui("要求加密（不校验证书）")
+        case "prefer": ui("优先加密（不支持则明文）")
+        default: ui("不加密")
+        }
+    }
+
     func validateConnectionParameters() throws {
         guard let port = UInt16(port), port > 0, !host.isEmpty, !user.isEmpty, !database.isEmpty else {
             throw DatabaseError(message: ui("请填写主机、数据库、用户名及有效端口。"))
         }
         try sshTunnel?.validate()
         let viaTunnel = sshTunnel?.isConfigured == true
-        if !viaTunnel, sslMode == "disable", !["localhost", "127.0.0.1", "::1"].contains(host.lowercased()) {
-            throw DatabaseError(message: ui("不加密模式仅允许 localhost、127.0.0.1 或 ::1（或通过 SSH 隧道连接）。"))
-        }
         if !viaTunnel, sslMode.hasPrefix("verify"), host.hasPrefix("/") || host.contains(",") {
             throw DatabaseError(message: ui("TLS 连接需要单个主机名或 IP 地址。"))
         }
@@ -93,8 +111,9 @@ final class Postgres {
             effective.host = "127.0.0.1"
             effective.port = String(opened.localPort)
         }
-        let options = ["host", "port", "dbname", "user", "password", "sslmode", "connect_timeout", "client_encoding", "application_name"]
-        let values = effective.connectionParameters + ["5", "UTF8", "OpenNavi"]
+        let options = ["host", "port", "dbname", "user", "password", "sslmode", "connect_timeout", "client_encoding", "application_name",
+                       "keepalives", "keepalives_idle", "keepalives_interval", "keepalives_count"]
+        let values = effective.connectionParameters + ["5", "UTF8", "OpenNavi", "1", "30", "10", "3"]
         guard let connection = Self.withCStringArray(options, { keys in
             Self.withCStringArray(values) { PQconnectdbParams(keys, $0, 0) }
         }) else {
@@ -115,6 +134,8 @@ final class Postgres {
         tunnel?.close()
     }
 
+    var isConnected: Bool { PQstatus(handle) == CONNECTION_OK }
+
     private static func error(_ message: UnsafePointer<CChar>?) -> DatabaseError {
         DatabaseError(message: message.map { String(cString: $0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ui("PostgreSQL 操作失败。"))
     }
@@ -128,7 +149,7 @@ final class Postgres {
 
     func objects() throws -> [DatabaseObject] {
         let result = try run("""
-            SELECT n.nspname, c.relname, c.relkind::text
+            SELECT n.nspname, c.relname, c.relkind::text, pg_catalog.obj_description(c.oid, 'pg_class')
             FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
               AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
@@ -137,7 +158,9 @@ final class Postgres {
             """, limit: Int.max)
         return result.rows.compactMap { row in
             guard let schema = row[0], let name = row[1] else { return nil }
-            return DatabaseObject(schema: schema, name: name, isView: row[2] == "v" || row[2] == "m")
+            let rawComment = row.count > 3 ? row[3]?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+            let comment = rawComment?.isEmpty == false ? rawComment : nil
+            return DatabaseObject(schema: schema, name: name, isView: row[2] == "v" || row[2] == "m", comment: comment)
         }
     }
 
@@ -328,7 +351,8 @@ final class Postgres {
     func describe(_ object: DatabaseObject) throws -> QueryResult {
         try executeParameters("""
             SELECT a.attname AS column_name, pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
-                   a.attnotnull AS not_null, pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS column_default
+                   a.attnotnull AS not_null, pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS column_default,
+                   pg_catalog.col_description(c.oid, a.attnum) AS comment
             FROM pg_catalog.pg_attribute a
             JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace

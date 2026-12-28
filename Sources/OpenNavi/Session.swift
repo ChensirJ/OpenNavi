@@ -41,27 +41,30 @@ actor Session {
         }
     }
 
-    func open(_ url: URL, create: Bool) throws -> [DatabaseObject] {
+    func open(_ url: URL, create: Bool) async throws -> [DatabaseObject] {
         let database = try Database(url: url, create: create)
         let objects = try database.objects()
         connection = .sqlite(database)
         batchSource = .sqlite(url.standardizedFileURL.resolvingSymlinksInPath())
+        await validator.reset()
         return objects
     }
 
-    func open(_ settings: PostgresSettings) throws -> [DatabaseObject] {
+    func open(_ settings: PostgresSettings) async throws -> [DatabaseObject] {
         let database = try Postgres(settings: settings)
         let objects = try database.objects()
         connection = .postgres(database)
         batchSource = .postgres(settings)
+        await validator.reset()
         return objects
     }
 
-    func open(_ settings: MySQLSettings) throws -> [DatabaseObject] {
+    func open(_ settings: MySQLSettings) async throws -> [DatabaseObject] {
         let database = try MySQL(settings: settings)
         let objects = try database.objects()
         connection = .mysql(database)
         batchSource = .mysql(settings)
+        await validator.reset()
         return objects
     }
 
@@ -95,32 +98,77 @@ actor Session {
         }
     }
 
-    func tablePage(_ table: DatabaseObject, page: Int, size: Int, cursor: Postgres.PageCursor? = nil, filter: String = "", sort: [Postgres.PageSort] = [], columnFilter: Postgres.ColumnFilter = Postgres.ColumnFilter()) throws -> (result: QueryResult, paged: Bool, hasPrevious: Bool, gridColumns: [EditColumn]) {
-        guard let connection else { throw DatabaseError(message: ui("请先打开数据库。")) }
-        let keys: [String]
-        let read: (String, Int) throws -> QueryResult
+    private var isConnectionAlive: Bool {
         switch connection {
-        case .sqlite(let db):
-            let columns = try db.run("PRAGMA main.table_xinfo(\(Database.identifier(table.name)))")
-            let primary = columns.rows.filter { (Int($0[5] ?? "0") ?? 0) > 0 }
-            keys = primary.allSatisfy { $0[3] == "1" } ? primary.compactMap { row -> (Int, String)? in
-                guard let name = row[1], let rank = Int(row[5] ?? ""), rank > 0 else { return nil }
-                return (rank, name)
-            }.sorted { $0.0 < $1.0 }.map(\.1) : []
-            read = { try db.run($0, limit: $1) }
-        case .postgres(let db):
-            let payload = try db.tablePage(table, size: size, cursor: cursor, filter: filter, sort: sort, columnFilter: columnFilter)
-            let columns = payload.paged ? (try? db.editColumns(table)) ?? [] : []
-            return (payload.result, payload.paged, payload.hasPrevious, columns.map(\.name) == payload.result.columns ? columns : [])
-        case .mysql(let db):
-            let payload = try db.tablePage(table, size: size, cursor: cursor, filter: filter, sort: sort)
-            let columns = payload.paged ? (try? db.editColumns(table)) ?? [] : []
-            return (payload.result, payload.paged, payload.hasPrevious, columns.map(\.name) == payload.result.columns ? columns : [])
+        case .sqlite: return true
+        case .postgres(let db): return db.isConnected
+        case .mysql(let db): return db.isConnected
+        case nil: return false
         }
-        guard !table.isView, !keys.isEmpty else { return (try read(table.tablePreviewSQL, 1000), false, false, []) }
-        let order = keys.map(Database.identifier).joined(separator: ", ")
-        let sql = "SELECT * FROM \(table.qualifiedName) ORDER BY \(order) LIMIT \(size + 1) OFFSET \(page * size)"
-        return (try read(sql, size), true, page > 0, [])
+    }
+
+    private func reconnectLiveConnection() throws {
+        guard let batchSource else { throw DatabaseError(message: ui("请先打开数据库。")) }
+        switch batchSource {
+        case .sqlite(let url): connection = .sqlite(try Database(url: url, create: false))
+        case .postgres(let settings): connection = .postgres(try Postgres(settings: settings))
+        case .mysql(let settings): connection = .mysql(try MySQL(settings: settings))
+        }
+    }
+
+    private func isDisconnectError(_ error: Error) -> Bool {
+        if !isConnectionAlive { return true }
+        let msg = error.localizedDescription.lowercased()
+        return msg.contains("server closed the connection") ||
+            msg.contains("no connection to the server") ||
+            msg.contains("terminating connection") ||
+            msg.contains("gone away") ||
+            msg.contains("lost connection") ||
+            msg.contains("broken pipe") ||
+            msg.contains("connection reset")
+    }
+
+    private func withReconnect<T>(_ work: () throws -> T) throws -> T {
+        if connection != nil && !isConnectionAlive {
+            try reconnectLiveConnection()
+        }
+        do {
+            return try work()
+        } catch {
+            guard connection != nil, batchSource != nil, isDisconnectError(error) else { throw error }
+            try reconnectLiveConnection()
+            return try work()
+        }
+    }
+
+    func tablePage(_ table: DatabaseObject, page: Int, size: Int, cursor: Postgres.PageCursor? = nil, filter: String = "", sort: [Postgres.PageSort] = [], columnFilter: Postgres.ColumnFilter = Postgres.ColumnFilter()) throws -> (result: QueryResult, paged: Bool, hasPrevious: Bool, gridColumns: [EditColumn]) {
+        try withReconnect {
+            guard let connection else { throw DatabaseError(message: ui("请先打开数据库。")) }
+            let keys: [String]
+            let read: (String, Int) throws -> QueryResult
+            switch connection {
+            case .sqlite(let db):
+                let columns = try db.run("PRAGMA main.table_xinfo(\(Database.identifier(table.name)))")
+                let primary = columns.rows.filter { (Int($0[5] ?? "0") ?? 0) > 0 }
+                keys = primary.allSatisfy { $0[3] == "1" } ? primary.compactMap { row -> (Int, String)? in
+                    guard let name = row[1], let rank = Int(row[5] ?? ""), rank > 0 else { return nil }
+                    return (rank, name)
+                }.sorted { $0.0 < $1.0 }.map(\.1) : []
+                read = { try db.run($0, limit: $1) }
+            case .postgres(let db):
+                let payload = try db.tablePage(table, size: size, cursor: cursor, filter: filter, sort: sort, columnFilter: columnFilter)
+                let columns = payload.paged ? (try? db.editColumns(table)) ?? [] : []
+                return (payload.result, payload.paged, payload.hasPrevious, columns.map(\.name) == payload.result.columns ? columns : [])
+            case .mysql(let db):
+                let payload = try db.tablePage(table, size: size, cursor: cursor, filter: filter, sort: sort)
+                let columns = payload.paged ? (try? db.editColumns(table)) ?? [] : []
+                return (payload.result, payload.paged, payload.hasPrevious, columns.map(\.name) == payload.result.columns ? columns : [])
+            }
+            guard !table.isView, !keys.isEmpty else { return (try read(table.tablePreviewSQL, 1000), false, false, []) }
+            let order = keys.map(Database.identifier).joined(separator: ", ")
+            let sql = "SELECT * FROM \(table.qualifiedName) ORDER BY \(order) LIMIT \(size + 1) OFFSET \(page * size)"
+            return (try read(sql, size), true, page > 0, [])
+        }
     }
 
     func gridEditSnapshot(_ table: DatabaseObject, names: [String], row: [String?], column: Int) throws -> TableSnapshot {
@@ -147,11 +195,13 @@ actor Session {
     }
 
     func run(_ sql: String) throws -> QueryResult {
-        switch connection {
-        case .sqlite(let database): return try database.run(sql)
-        case .postgres(let database): return try database.run(sql)
-        case .mysql(let database): return try database.run(sql)
-        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
+        try withReconnect {
+            switch connection {
+            case .sqlite(let database): return try database.run(sql)
+            case .postgres(let database): return try database.run(sql)
+            case .mysql(let database): return try database.run(sql)
+            case nil: throw DatabaseError(message: ui("请先打开数据库。"))
+            }
         }
     }
 
@@ -162,28 +212,33 @@ actor Session {
     }
 
     func runQueryBatch(_ sql: String) throws -> QueryBatch {
-        if case .postgres(let database) = connection { return try database.runBatch(sql) }
-        if case .mysql(let database) = connection { return try database.runBatch(sql) }
-        let result = try run(sql)
-        return QueryBatch(summary: result, results: result.columns.isEmpty ? [] : [result])
+        try withReconnect {
+            if case .postgres(let database) = connection { return try database.runBatch(sql) }
+            if case .mysql(let database) = connection { return try database.runBatch(sql) }
+            let result = try run(sql)
+            return QueryBatch(summary: result, results: result.columns.isEmpty ? [] : [result])
+        }
     }
 
     func describe(_ object: DatabaseObject) throws -> QueryResult {
-        switch connection {
-        case .sqlite(let database): return try database.run("PRAGMA main.table_xinfo(\(Database.identifier(object.name)));")
-        case .postgres(let database): return try database.describe(object)
-        case .mysql(let database): return try database.run("DESCRIBE \(object.qualifiedName)")
-        
-        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
+        try withReconnect {
+            switch connection {
+            case .sqlite(let database): return try database.run("PRAGMA main.table_xinfo(\(Database.identifier(object.name)));")
+            case .postgres(let database): return try database.describe(object)
+            case .mysql(let database): return try database.run("SHOW FULL COLUMNS FROM \(MySQL.qualified(object))")
+            case nil: throw DatabaseError(message: ui("请先打开数据库。"))
+            }
         }
     }
 
     func editSnapshot(_ object: DatabaseObject) throws -> TableSnapshot {
-        switch connection {
-        case .sqlite(let database): return try database.editSnapshot(object)
-        case .postgres(let database): return try database.editSnapshot(object)
-        case .mysql(let database): return try database.editSnapshot(object)
-        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
+        try withReconnect {
+            switch connection {
+            case .sqlite(let database): return try database.editSnapshot(object)
+            case .postgres(let database): return try database.editSnapshot(object)
+            case .mysql(let database): return try database.editSnapshot(object)
+            case nil: throw DatabaseError(message: ui("请先打开数据库。"))
+            }
         }
     }
 
@@ -197,11 +252,13 @@ actor Session {
     }
 
     func objects() throws -> [DatabaseObject] {
-        switch connection {
-        case .sqlite(let database): return try database.objects()
-        case .postgres(let database): return try database.objects()
-        case .mysql(let database): return try database.objects()
-        case nil: return []
+        try withReconnect {
+            switch connection {
+            case .sqlite(let database): return try database.objects()
+            case .postgres(let database): return try database.objects()
+            case .mysql(let database): return try database.objects()
+            case nil: return []
+            }
         }
     }
 
@@ -280,55 +337,70 @@ actor Session {
     }
 
     func tableDDL(_ object: DatabaseObject) throws -> String {
-        switch connection {
-        case .sqlite(let database): return try database.tableDDL(object)
-        case .postgres(let database): return try database.tableDDL(object)
-        case .mysql(let database): return try database.tableDDL(object)
-        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
+        try withReconnect {
+            switch connection {
+            case .sqlite(let database): return try database.tableDDL(object)
+            case .postgres(let database): return try database.tableDDL(object)
+            case .mysql(let database): return try database.tableDDL(object)
+            case nil: throw DatabaseError(message: ui("请先打开数据库。"))
+            }
         }
     }
 
     func erModel(title: String) throws -> ERModel {
-        switch connection {
-        case .sqlite(let database): return try database.erModel(title: title)
-        case .postgres(let database): return try database.erModel(title: title)
-        case .mysql(let database): return try database.erModel(title: title)
-        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
+        try withReconnect {
+            switch connection {
+            case .sqlite(let database): return try database.erModel(title: title)
+            case .postgres(let database): return try database.erModel(title: title)
+            case .mysql(let database): return try database.erModel(title: title)
+            case nil: throw DatabaseError(message: ui("请先打开数据库。"))
+            }
         }
     }
 
     func designColumns(for object: DatabaseObject) throws -> [TableDesignColumn] {
-        switch connection {
-        case .sqlite(let database):
-            let rows = try database.run("PRAGMA main.table_xinfo(\(Database.identifier(object.name)))", limit: 1000).rows
-            return rows.compactMap { row in
-                guard let name = row[1] else { return nil }
-                return TableDesignColumn(originalName: name, name: name, dataType: (row[2] ?? "TEXT").isEmpty ? "TEXT" : (row[2] ?? "TEXT"),
-                                         notNull: row[3] == "1", primaryKey: (Int(row[5] ?? "0") ?? 0) > 0, defaultValue: row[4] ?? "")
+        try withReconnect {
+            switch connection {
+            case .sqlite(let database):
+                let rows = try database.run("PRAGMA main.table_xinfo(\(Database.identifier(object.name)))", limit: 1000).rows
+                return rows.compactMap { row in
+                    guard let name = row[1] else { return nil }
+                    return TableDesignColumn(originalName: name, name: name, dataType: (row[2] ?? "TEXT").isEmpty ? "TEXT" : (row[2] ?? "TEXT"),
+                                             notNull: row[3] == "1", primaryKey: (Int(row[5] ?? "0") ?? 0) > 0, defaultValue: row[4] ?? "")
+                }
+            case .postgres(let database):
+                let schema = object.schema ?? "public"
+                let snapshot = try database.structureSnapshot(schema: schema)
+                guard let table = snapshot.tables.first(where: { $0.name == object.name }) else {
+                    throw DatabaseError(message: (AppLanguage.english ? "Cannot read schema: \(object.label)" : "无法读取表结构：\(object.label)"))
+                }
+                let pkSet = Set(table.primaryKey?.columns ?? [])
+                let described = try? database.describe(object)
+                var commentsByCol: [String: String] = [:]
+                if let rows = described?.rows {
+                    for row in rows where row.count > 4 {
+                        if let colName = row[0], let comment = row[4] { commentsByCol[colName] = comment }
+                    }
+                }
+                return table.columns.map { col in
+                    TableDesignColumn(originalName: col.name, name: col.name, dataType: col.type,
+                                      notNull: col.notNull, primaryKey: pkSet.contains(col.name),
+                                      defaultValue: col.defaultSQL ?? "", comment: commentsByCol[col.name] ?? "")
+                }
+            case .mysql(let database):
+                let schemaCond = object.schema.map { "TABLE_SCHEMA = '\($0.replacingOccurrences(of: "'", with: "''"))'" } ?? "TABLE_SCHEMA = DATABASE()"
+                let tableName = object.name.replacingOccurrences(of: "'", with: "''")
+                let rows = try database.run("SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT FROM information_schema.columns WHERE \(schemaCond) AND TABLE_NAME = '\(tableName)' ORDER BY ORDINAL_POSITION", limit: 1000).rows
+                return rows.compactMap { row in
+                    guard let name = row[0] else { return nil }
+                    return TableDesignColumn(originalName: name, name: name, dataType: row[1] ?? "VARCHAR(255)",
+                                             notNull: row[2] == "NO", primaryKey: row[3] == "PRI",
+                                             autoIncrement: row[5]?.localizedCaseInsensitiveContains("auto_increment") == true,
+                                             unique: row[3] == "UNI", defaultValue: row[4] ?? "",
+                                             comment: row.count > 6 ? (row[6] ?? "") : "")
+                }
+            case nil: throw DatabaseError(message: ui("请先打开数据库。"))
             }
-        case .postgres(let database):
-            let schema = object.schema ?? "public"
-            let snapshot = try database.structureSnapshot(schema: schema)
-            guard let table = snapshot.tables.first(where: { $0.name == object.name }) else {
-                throw DatabaseError(message: (AppLanguage.english ? "Cannot read schema: \(object.label)" : "无法读取表结构：\(object.label)"))
-            }
-            let pkSet = Set(table.primaryKey?.columns ?? [])
-            return table.columns.map { col in
-                TableDesignColumn(originalName: col.name, name: col.name, dataType: col.type,
-                                  notNull: col.notNull, primaryKey: pkSet.contains(col.name), defaultValue: col.defaultSQL ?? "")
-            }
-        case .mysql(let database):
-            let schemaCond = object.schema.map { "TABLE_SCHEMA = '\($0.replacingOccurrences(of: "'", with: "''"))'" } ?? "TABLE_SCHEMA = DATABASE()"
-            let tableName = object.name.replacingOccurrences(of: "'", with: "''")
-            let rows = try database.run("SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_DEFAULT, EXTRA FROM information_schema.columns WHERE \(schemaCond) AND TABLE_NAME = '\(tableName)' ORDER BY ORDINAL_POSITION", limit: 1000).rows
-            return rows.compactMap { row in
-                guard let name = row[0] else { return nil }
-                return TableDesignColumn(originalName: name, name: name, dataType: row[1] ?? "VARCHAR(255)",
-                                         notNull: row[2] == "NO", primaryKey: row[3] == "PRI",
-                                         autoIncrement: row[5]?.localizedCaseInsensitiveContains("auto_increment") == true,
-                                         unique: row[3] == "UNI", defaultValue: row[4] ?? "")
-            }
-        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
         }
     }
 
@@ -386,20 +458,24 @@ actor Session {
     }
 
     func extraObjects() -> [ExtraDatabaseObject] {
-        switch connection {
-        case .sqlite(let db): return (try? db.extraObjects()) ?? []
-        case .postgres(let db): return (try? db.extraObjects()) ?? []
-        case .mysql(let db): return (try? db.extraObjects()) ?? []
-        case nil: return []
-        }
+        (try? withReconnect {
+            switch connection {
+            case .sqlite(let db): return try db.extraObjects()
+            case .postgres(let db): return try db.extraObjects()
+            case .mysql(let db): return try db.extraObjects()
+            case nil: return []
+            }
+        }) ?? []
     }
 
     func serverMonitorSnapshot(title: String) throws -> ServerMonitorSnapshot {
-        switch connection {
-        case .sqlite(let db): return try db.serverMonitorSnapshot(title: title)
-        case .postgres(let db): return try db.serverMonitorSnapshot(title: title)
-        case .mysql(let db): return try db.serverMonitorSnapshot(title: title)
-        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
+        try withReconnect {
+            switch connection {
+            case .sqlite(let db): return try db.serverMonitorSnapshot(title: title)
+            case .postgres(let db): return try db.serverMonitorSnapshot(title: title)
+            case .mysql(let db): return try db.serverMonitorSnapshot(title: title)
+            case nil: throw DatabaseError(message: ui("请先打开数据库。"))
+            }
         }
     }
 
@@ -436,19 +512,23 @@ actor Session {
     }
 
     func listUsers() throws -> [DatabaseUserEntry] {
-        switch connection {
-        case .postgres(let db): return try db.listUsers()
-        case .mysql(let db): return try db.listUsers()
-        case .sqlite, nil: return []
+        try withReconnect {
+            switch connection {
+            case .postgres(let db): return try db.listUsers()
+            case .mysql(let db): return try db.listUsers()
+            case .sqlite, nil: return []
+            }
         }
     }
 
     func readTableRows(_ table: DatabaseObject, limit: Int) throws -> QueryResult {
-        switch connection {
-        case .sqlite(let db): return try db.run("SELECT * FROM \(table.qualifiedName) LIMIT \(limit + 1)", limit: limit, byteLimit: SyncSnapshot.byteLimit)
-        case .postgres(let db): return try db.run("SELECT * FROM \(table.qualifiedName) LIMIT \(limit + 1)", limit: limit, byteLimit: SyncSnapshot.byteLimit)
-        case .mysql(let db): return try db.run("SELECT * FROM \(MySQL.qualified(table)) LIMIT \(limit + 1)", limit: limit)
-        case nil: throw DatabaseError(message: ui("请先打开数据库。"))
+        try withReconnect {
+            switch connection {
+            case .sqlite(let db): return try db.run("SELECT * FROM \(table.qualifiedName) LIMIT \(limit + 1)", limit: limit, byteLimit: SyncSnapshot.byteLimit)
+            case .postgres(let db): return try db.run("SELECT * FROM \(table.qualifiedName) LIMIT \(limit + 1)", limit: limit, byteLimit: SyncSnapshot.byteLimit)
+            case .mysql(let db): return try db.run("SELECT * FROM \(MySQL.qualified(table)) LIMIT \(limit + 1)", limit: limit)
+            case nil: throw DatabaseError(message: ui("请先打开数据库。"))
+            }
         }
     }
 }

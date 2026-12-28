@@ -160,7 +160,7 @@ final class WorkbenchState: ObservableObject {
     @Published var showUserManager = false
     @Published var showCompareMySQL = false
     @Published var compareMySQLTarget = MySQLSettings()
-    @Published var savePasswordToKeychain = false
+    @Published var savePasswordToKeychain = true
     @Published var columnWidths: [String: CGFloat] = [:]
     @Published var tableEditor: TableEditorState?
 
@@ -588,7 +588,15 @@ final class WorkbenchState: ObservableObject {
         defer { busy = false }
         do {
             let catalog = try await session.open(settings)
-            postgres = remember ? (try saveProfile(settings)) : settings
+            if remember {
+                let saved = try saveProfile(settings)
+                if savePasswordToKeychain, let id = saved.profileIdentifier, !settings.password.isEmpty {
+                    try? ConnectionKeychain.save(password: settings.password, engine: "postgres", profileID: id.uuidString)
+                }
+                postgres = saved
+            } else {
+                postgres = settings
+            }
             postgres.password = ""
             objects = catalog
             selectedTable = nil
@@ -1289,7 +1297,7 @@ struct WorkbenchView: View {
             }
         }
         .sheet(item: $model.erModel) { erModel in
-            ERDiagramView(model: erModel) { object in
+            ERDiagramView(model: erModel, focusTable: model.selectedTable) { object in
                 model.selectedTable = object
                 browse(object)
             }
@@ -1817,7 +1825,18 @@ struct WorkbenchView: View {
             ForEach(schemaNames, id: \.self) { schema in
                 Section {
                     ForEach(filteredObjects.filter { $0.schema == schema }, id: \.self) { object in
-                        Label(object.name, systemImage: object.isView ? "eye" : "tablecells")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label(object.name, systemImage: object.isView ? "eye" : "tablecells")
+                                .lineLimit(1)
+                            if let comment = object.comment {
+                                Text(comment)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .padding(.leading, 22)
+                            }
+                        }
+                        .help(object.comment.map { "\(object.label)\n\($0)" } ?? object.label)
                             .tag(object)
                             .contentShape(Rectangle())
                             .onTapGesture(count: 2) { browse(object) }
@@ -1854,7 +1873,10 @@ struct WorkbenchView: View {
 
     private var filteredObjects: [DatabaseObject] {
         guard !model.objectSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return model.objects }
-        return model.objects.filter { $0.name.localizedCaseInsensitiveContains(model.objectSearch) }
+        return model.objects.filter {
+            $0.name.localizedCaseInsensitiveContains(model.objectSearch) ||
+            ($0.comment?.localizedCaseInsensitiveContains(model.objectSearch) == true)
+        }
     }
 
     private var filteredExtraObjects: [ExtraDatabaseObject] {
@@ -2140,10 +2162,8 @@ struct WorkbenchView: View {
                                     var loaded = profile
                                     if let id = profile.profileIdentifier, let pwd = ConnectionKeychain.load(engine: "redis", profileID: id.uuidString) {
                                         loaded.password = pwd
-                                        model.savePasswordToKeychain = true
-                                    } else {
-                                        model.savePasswordToKeychain = false
                                     }
+                                    model.savePasswordToKeychain = true
                                     model.redis = loaded
                                     model.postgresTestMessage = nil
                                 }
@@ -2229,10 +2249,8 @@ struct WorkbenchView: View {
                                     var loaded = profile
                                     if let id = profile.profileIdentifier, let savedPwd = ConnectionKeychain.load(engine: "mysql", profileID: id.uuidString) {
                                         loaded.password = savedPwd
-                                        model.savePasswordToKeychain = true
-                                    } else {
-                                        model.savePasswordToKeychain = false
                                     }
+                                    model.savePasswordToKeychain = true
                                     model.mysql = loaded
                                     model.postgresTestMessage = nil
                                 }
@@ -2306,10 +2324,8 @@ struct WorkbenchView: View {
                                     var loaded = profile
                                     if let id = profile.profileIdentifier, let savedPwd = ConnectionKeychain.load(engine: "postgres", profileID: id.uuidString) {
                                         loaded.password = savedPwd
-                                        model.savePasswordToKeychain = true
-                                    } else {
-                                        model.savePasswordToKeychain = false
                                     }
+                                    model.savePasswordToKeychain = true
                                     model.postgres = loaded
                                     model.rememberPostgres = true
                                     model.postgresTestMessage = nil
@@ -3206,10 +3222,12 @@ private struct PostgresConnectionFields: View {
         TextField(ui("数据库"), text: $settings.database)
         TextField(ui("用户名"), text: $settings.user)
         SecureField(ui("密码"), text: $settings.password)
-        WorkbenchChoice("TLS", selection: $settings.sslMode, display: { Text(settings.sslMode == "verify-full" ? ui("验证证书和主机名") : settings.sslMode == "verify-ca" ? ui("验证证书") : ui("不加密（仅限本地）")) }) {
-            Text(ui("验证证书和主机名")).tag("verify-full")
+        WorkbenchChoice("TLS", selection: $settings.sslMode, display: { Text(PostgresSettings.sslModeTitle(settings.sslMode)) }) {
+            Text(ui("优先加密（不支持则明文）")).tag("prefer")
+            Text(ui("不加密")).tag("disable")
+            Text(ui("要求加密（不校验证书）")).tag("require")
             Text(ui("验证证书")).tag("verify-ca")
-            Text(ui("不加密（仅限本地）")).tag("disable")
+            Text(ui("验证证书和主机名")).tag("verify-full")
         }
     }
 }

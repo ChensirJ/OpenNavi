@@ -81,10 +81,15 @@ extension Postgres {
                 let fields = try executeParameters("""
                     SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), a.attnotnull,
                            pg_catalog.pg_get_expr(d.adbin, d.adrelid), a.attgenerated::text, a.attidentity::text,
-                           CASE WHEN a.attcollation <> ty.typcollation THEN a.attcollation::regcollation::text END
+                           CASE WHEN a.attcollation <> ty.typcollation AND a.attcollation <> 0 THEN
+                               CASE WHEN cn.nspname = 'pg_catalog' THEN pg_catalog.quote_ident(col.collname)
+                                    ELSE pg_catalog.quote_ident(cn.nspname) || '.' || pg_catalog.quote_ident(col.collname) END
+                           END
                     FROM pg_catalog.pg_attribute a
                     JOIN pg_catalog.pg_type ty ON ty.oid = a.atttypid
                     LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                    LEFT JOIN pg_catalog.pg_collation col ON col.oid = a.attcollation
+                    LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid = col.collnamespace
                     WHERE a.attrelid = $1::oid AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum
                     """, [oid], limit: Int.max)
                 let columns = fields.rows.compactMap { field -> SchemaColumn? in

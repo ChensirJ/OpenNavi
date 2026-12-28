@@ -148,21 +148,31 @@ actor SQLValidator {
 
     func reset() { connection = nil; source = nil }
 
-    func validate(_ statements: [String], source target: SQLValidationSource) throws -> Bool {
-        if source != target || connection == nil {
-            source = nil
-            connection = nil
-            switch target {
-            case .sqlite(let url): connection = .sqlite(try Database(url: url, readOnly: true))
-            case .postgres(let settings):
-                let database = try Postgres(settings: settings)
-                _ = try database.run("SET statement_timeout = '1500ms'; SET lock_timeout = '1000ms'")
-                connection = .postgres(database)
-            case .mysql(let settings):
-                connection = .mysql(try MySQL(settings: settings))
-            }
-            source = target
+    private var isHealthy: Bool {
+        switch connection {
+        case .sqlite: return true
+        case .postgres(let db): return db.isConnected
+        case .mysql(let db): return db.isConnected
+        case nil: return false
         }
+    }
+
+    private func connect(_ target: SQLValidationSource) throws {
+        source = nil
+        connection = nil
+        switch target {
+        case .sqlite(let url): connection = .sqlite(try Database(url: url, readOnly: true))
+        case .postgres(let settings):
+            let database = try Postgres(settings: settings)
+            _ = try database.run("SET statement_timeout = '1500ms'; SET lock_timeout = '1000ms'")
+            connection = .postgres(database)
+        case .mysql(let settings):
+            connection = .mysql(try MySQL(settings: settings))
+        }
+        source = target
+    }
+
+    private func runValidation(_ statements: [String]) throws -> Bool {
         switch connection {
         case .postgres(let database):
             for statement in statements {
@@ -200,5 +210,28 @@ actor SQLValidator {
         case nil: return false
         }
         return true
+    }
+
+    func validate(_ statements: [String], source target: SQLValidationSource) throws -> Bool {
+        if source != target || !isHealthy {
+            try connect(target)
+        }
+        do {
+            return try runValidation(statements)
+        } catch {
+            guard !(error is CancellationError) else { throw error }
+            let message = error.localizedDescription.lowercased()
+            let dropped = !isHealthy || message.contains("no connection") || message.contains("server closed the connection") || message.contains("gone away") || message.contains("lost connection")
+            guard dropped else { throw error }
+            // Silently reconnect once when the background validation connection was dropped by server/network.
+            reset()
+            try connect(target)
+            do {
+                return try runValidation(statements)
+            } catch {
+                if !isHealthy { reset() }
+                throw error
+            }
+        }
     }
 }

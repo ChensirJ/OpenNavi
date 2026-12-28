@@ -12,6 +12,7 @@ struct TableDesignColumn: Identifiable, Equatable {
     var autoIncrement: Bool = false
     var unique: Bool = false
     var defaultValue: String = ""
+    var comment: String = ""
 
     var isNew: Bool { originalName == nil }
 }
@@ -38,6 +39,8 @@ struct TableDesignerState: Identifiable {
     let existingObject: DatabaseObject?
     var schema: String
     var tableName: String
+    var tableComment: String = ""
+    let originalTableComment: String
     var columns: [TableDesignColumn]
     let originalColumns: [TableDesignColumn]
     var indexes: [TableDesignIndex] = []
@@ -58,11 +61,13 @@ struct TableDesignerState: Identifiable {
             TableDesignColumn(name: "created_at", dataType: engine == .sqlite ? "TEXT" : "TIMESTAMP", notNull: false, defaultValue: engine == .sqlite ? "CURRENT_TIMESTAMP" : "CURRENT_TIMESTAMP")
         ]
         return TableDesignerState(engine: engine, existingObject: nil, schema: defaultSchema ?? (engine == .postgres ? "public" : ""),
-                                  tableName: "new_table", columns: defaultCols, originalColumns: [])
+                                  tableName: "new_table", tableComment: "", originalTableComment: "", columns: defaultCols, originalColumns: [])
     }
 
     static func editTable(engine: WorkbenchState.ConnectionKind, object: DatabaseObject, columns: [TableDesignColumn]) -> TableDesignerState {
-        TableDesignerState(engine: engine, existingObject: object, schema: object.schema ?? "", tableName: object.name, columns: columns, originalColumns: columns)
+        let comment = object.comment ?? ""
+        return TableDesignerState(engine: engine, existingObject: object, schema: object.schema ?? "", tableName: object.name,
+                                  tableComment: comment, originalTableComment: comment, columns: columns, originalColumns: columns)
     }
 
     static func commonTypes(for engine: WorkbenchState.ConnectionKind) -> [String] {
@@ -181,7 +186,15 @@ struct TableDesignerState: Identifiable {
         if !def.isEmpty {
             parts.append("DEFAULT \(def)")
         }
+        let colComment = col.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        if engine == .mysql && !colComment.isEmpty {
+            parts.append("COMMENT \(sqlCommentLiteral(colComment))")
+        }
         return parts.joined(separator: " ")
+    }
+
+    private func sqlCommentLiteral(_ text: String) -> String {
+        "'" + text.replacingOccurrences(of: "'", with: "''") + "'"
     }
 
     private func generateCreateDDL(_ validCols: [TableDesignColumn]) -> String {
@@ -198,8 +211,21 @@ struct TableDesignerState: Identifiable {
             if fk.onUpdate != "NO ACTION" { clause += " ON UPDATE \(fk.onUpdate)" }
             lines.append(clause)
         }
-        let suffix = engine == .mysql ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;" : ";"
+        let cleanTableComment = tableComment.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mysqlTableComment = (engine == .mysql && !cleanTableComment.isEmpty) ? " COMMENT=\(sqlCommentLiteral(cleanTableComment))" : ""
+        let suffix = engine == .mysql ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4\(mysqlTableComment);" : ";"
         var statements = ["CREATE TABLE \(qualifiedTargetName) (\n\(lines.joined(separator: ",\n"))\n)\(suffix)"]
+        if engine == .postgres {
+            if !cleanTableComment.isEmpty {
+                statements.append("COMMENT ON TABLE \(qualifiedTargetName) IS \(sqlCommentLiteral(cleanTableComment));")
+            }
+            for col in validCols {
+                let c = col.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !c.isEmpty {
+                    statements.append("COMMENT ON COLUMN \(qualifiedTargetName).\(quote(col.name.trimmingCharacters(in: .whitespacesAndNewlines))) IS \(sqlCommentLiteral(c));")
+                }
+            }
+        }
         for idx in indexes where !idx.name.trimmingCharacters(in: .whitespaces).isEmpty && !idx.columns.trimmingCharacters(in: .whitespaces).isEmpty {
             let colList = idx.columns.split(separator: ",").map { quote($0.trimmingCharacters(in: .whitespaces)) }.joined(separator: ", ")
             statements.append("CREATE \(idx.unique ? "UNIQUE " : "")INDEX \(quote(idx.name.trimmingCharacters(in: .whitespaces))) ON \(qualifiedTargetName) (\(colList));")
@@ -238,7 +264,8 @@ struct TableDesignerState: Identifiable {
                 let typeChanged = col.dataType != orig.dataType
                 let nullChanged = col.notNull != orig.notNull
                 let defChanged = col.defaultValue != orig.defaultValue
-                if typeChanged || nullChanged || defChanged {
+                let commentChanged = col.comment != orig.comment
+                if typeChanged || nullChanged || defChanged || commentChanged {
                     switch engine {
                     case .postgres:
                         if typeChanged {
@@ -251,14 +278,33 @@ struct TableDesignerState: Identifiable {
                             let def = col.defaultValue.trimmingCharacters(in: .whitespacesAndNewlines)
                             statements.append(def.isEmpty ? "ALTER TABLE \(target) ALTER COLUMN \(quote(name)) DROP DEFAULT;" : "ALTER TABLE \(target) ALTER COLUMN \(quote(name)) SET DEFAULT \(def);")
                         }
+                        if commentChanged {
+                            let c = col.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+                            statements.append("COMMENT ON COLUMN \(target).\(quote(name)) IS \(c.isEmpty ? "NULL" : sqlCommentLiteral(c));")
+                        }
                     case .mysql:
                         statements.append("ALTER TABLE \(target) MODIFY COLUMN \(columnDefinition(col, inlinePrimaryKey: false));")
                     case .sqlite, .redis:
-                        return generateSQLiteRebuildDDL(validCols)
+                        if typeChanged || nullChanged || defChanged {
+                            return generateSQLiteRebuildDDL(validCols)
+                        }
                     }
                 }
             } else {
                 statements.append("ALTER TABLE \(target) ADD COLUMN \(columnDefinition(col, inlinePrimaryKey: false));")
+                let c = col.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+                if engine == .postgres && !c.isEmpty {
+                    statements.append("COMMENT ON COLUMN \(target).\(quote(name)) IS \(sqlCommentLiteral(c));")
+                }
+            }
+        }
+
+        if tableComment != originalTableComment {
+            let c = tableComment.trimmingCharacters(in: .whitespacesAndNewlines)
+            if engine == .postgres {
+                statements.append("COMMENT ON TABLE \(target) IS \(c.isEmpty ? "NULL" : sqlCommentLiteral(c));")
+            } else if engine == .mysql {
+                statements.append("ALTER TABLE \(target) COMMENT = \(sqlCommentLiteral(c));")
             }
         }
 
@@ -342,7 +388,7 @@ struct TableDesignerView: View {
             Divider()
             footer(ddl: ddl, validationErrors: validationErrors, executable: executable)
         }
-        .frame(width: 960, height: 650)
+        .frame(width: 1060, height: 650)
     }
 
     private var header: some View {
@@ -394,8 +440,16 @@ struct TableDesignerView: View {
                 Text(ui("表名")).font(.caption).foregroundStyle(.secondary)
                 TextField("table_name", text: $vm.draft.tableName)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 240)
+                    .frame(width: 200)
                     .disabled(!vm.draft.isCreateMode)
+            }
+            if vm.draft.engine != .sqlite {
+                HStack(spacing: 6) {
+                    Text(ui("表备注")).font(.caption).foregroundStyle(.secondary)
+                    TextField(ui("可选备注"), text: $vm.draft.tableComment)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(minWidth: 180, maxWidth: 260)
+                }
             }
             Spacer()
             Text((AppLanguage.english ? "\(vm.draft.columns.count) columns · \(vm.draft.columns.filter(\.primaryKey).count) key columns" : "共 \(vm.draft.columns.count) 列 · 主键 \(vm.draft.columns.filter(\.primaryKey).count) 列"))
@@ -408,15 +462,16 @@ struct TableDesignerView: View {
     private var columnsEditor: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text(ui("顺序")).frame(width: 46, alignment: .center)
-                Text(ui("列名")).frame(width: 155, alignment: .leading)
-                Text(ui("数据类型")).frame(width: 175, alignment: .leading)
-                Text(ui("非空")).frame(width: 40, alignment: .center)
-                Text(AppLanguage.english ? "PK" : ui("主键")).frame(width: 40, alignment: .center)
-                Text(ui("自增")).frame(width: 40, alignment: .center)
-                Text(ui("唯一")).frame(width: 40, alignment: .center)
-                Text(ui("默认值")).frame(maxWidth: .infinity, alignment: .leading)
-                Text(ui("删除")).frame(width: 38, alignment: .center)
+                Text(ui("顺序")).frame(width: 44, alignment: .center)
+                Text(ui("列名")).frame(width: 145, alignment: .leading)
+                Text(ui("数据类型")).frame(width: 165, alignment: .leading)
+                Text(ui("非空")).frame(width: 36, alignment: .center)
+                Text(AppLanguage.english ? "PK" : ui("主键")).frame(width: 36, alignment: .center)
+                Text(ui("自增")).frame(width: 36, alignment: .center)
+                Text(ui("唯一")).frame(width: 36, alignment: .center)
+                Text(ui("默认值")).frame(width: 170, alignment: .leading)
+                Text(ui("备注")).frame(maxWidth: .infinity, alignment: .leading)
+                Text(ui("删除")).frame(width: 36, alignment: .center)
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
@@ -458,11 +513,11 @@ struct TableDesignerView: View {
                 .buttonStyle(.borderless)
                 .disabled(index + 1 >= vm.draft.columns.count)
                 .help(ui("下移此列"))
-            }.frame(width: 46)
+            }.frame(width: 44)
 
             TextField(ui("列名"), text: col.name)
                 .textFieldStyle(.roundedBorder)
-                .frame(width: 155)
+                .frame(width: 145)
 
             HStack(spacing: 4) {
                 TextField(ui("类型"), text: col.dataType)
@@ -482,12 +537,12 @@ struct TableDesignerView: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help(ui("选择常用数据类型"))
-            }.frame(width: 175)
+            }.frame(width: 165)
 
-            Toggle("", isOn: col.notNull).labelsHidden().frame(width: 40)
-            Toggle("", isOn: col.primaryKey).labelsHidden().frame(width: 40).disabled(!vm.draft.isCreateMode)
-            Toggle("", isOn: col.autoIncrement).labelsHidden().frame(width: 40).disabled(!vm.draft.isCreateMode)
-            Toggle("", isOn: col.unique).labelsHidden().frame(width: 40).disabled(!vm.draft.isCreateMode)
+            Toggle("", isOn: col.notNull).labelsHidden().frame(width: 36)
+            Toggle("", isOn: col.primaryKey).labelsHidden().frame(width: 36).disabled(!vm.draft.isCreateMode)
+            Toggle("", isOn: col.autoIncrement).labelsHidden().frame(width: 36).disabled(!vm.draft.isCreateMode)
+            Toggle("", isOn: col.unique).labelsHidden().frame(width: 36).disabled(!vm.draft.isCreateMode)
 
             HStack(spacing: 4) {
                 TextField(ui("手写或选择默认值"), text: col.defaultValue)
@@ -508,7 +563,12 @@ struct TableDesignerView: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help(ui("选择常用默认值"))
-            }.frame(maxWidth: .infinity)
+            }.frame(width: 170)
+
+            TextField(ui("可选备注"), text: col.comment)
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: .infinity)
+                .disabled(vm.draft.engine == .sqlite)
 
             Button(role: .destructive) {
                 vm.draft.columns.remove(at: index)
@@ -516,7 +576,7 @@ struct TableDesignerView: View {
                 Image(systemName: "trash").foregroundStyle(.red)
             }
             .buttonStyle(.borderless)
-            .frame(width: 38)
+            .frame(width: 36)
             .disabled(vm.draft.columns.count <= 1)
         }
         .padding(.horizontal, 14).padding(.vertical, 6)

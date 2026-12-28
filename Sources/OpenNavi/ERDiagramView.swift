@@ -172,16 +172,24 @@ extension MySQL {
 }
 
 final class ERDiagramViewModel: ObservableObject {
+    static let maxCanvasTables = 60
+    static let defaultInitialTables = 24
+
     @Published var positions: [String: CGPoint] = [:]
     @Published var scale: CGFloat = 1.0
     @Published var search: String = ""
     @Published var selectedTableID: String?
+    @Published var visibleTableIDs: Set<String> = []
+    @Published var schemaFilter: String = ""
+    @Published var onlyWithRelations = false
+    @Published var showSidebar = true
     var dragStart: [String: CGPoint] = [:]
 }
 
 struct ERDiagramView: View {
     @Environment(\.dismiss) private var dismiss
     let model: ERModel
+    var focusTable: DatabaseObject? = nil
     let onSelectTable: (DatabaseObject) -> Void
 
     @State private var pinchStart: CGFloat?
@@ -191,19 +199,99 @@ struct ERDiagramView: View {
     private let headerHeight: CGFloat = 34
     private let rowHeight: CGFloat = 22
 
+    private var allSchemas: [String] {
+        Array(Set(model.tables.compactMap { $0.object.schema })).sorted()
+    }
+
+    private var relatedTableIDs: Set<String> {
+        var ids = Set<String>()
+        for r in model.relations {
+            ids.insert(r.fromTableID)
+            ids.insert(r.toTableID)
+        }
+        return ids
+    }
+
+    private var sidebarTables: [ERTable] {
+        let query = vm.search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return model.tables.filter { table in
+            let schemaMatch = vm.schemaFilter.isEmpty || table.object.schema == vm.schemaFilter
+            let relMatch = !vm.onlyWithRelations || relatedTableIDs.contains(table.id)
+            let searchMatch = query.isEmpty || table.object.name.localizedCaseInsensitiveContains(query) ||
+                (table.object.comment?.localizedCaseInsensitiveContains(query) == true)
+            return schemaMatch && relMatch && searchMatch
+        }
+    }
+
+    private var visibleTables: [ERTable] {
+        model.tables.filter { vm.visibleTableIDs.contains($0.id) }
+    }
+
+    private var visibleRelations: [ERRelation] {
+        model.relations.filter { vm.visibleTableIDs.contains($0.fromTableID) && vm.visibleTableIDs.contains($0.toTableID) }
+    }
+
     private func cardHeight(for table: ERTable) -> CGFloat {
         headerHeight + CGFloat(max(1, min(table.columns.count, 16))) * rowHeight + 10
     }
 
+    private func initializeSelection() {
+        if model.tables.count <= ERDiagramViewModel.defaultInitialTables {
+            vm.visibleTableIDs = Set(model.tables.map(\.id))
+            vm.showSidebar = false
+        } else {
+            vm.showSidebar = true
+            var picked: [String] = []
+            var pickedSet = Set<String>()
+            func add(_ id: String) {
+                guard picked.count < ERDiagramViewModel.defaultInitialTables, !pickedSet.contains(id) else { return }
+                picked.append(id)
+                pickedSet.insert(id)
+            }
+            if let focus = focusTable, let match = model.tables.first(where: { $0.object == focus }) {
+                add(match.id)
+                for r in model.relations where r.fromTableID == match.id || r.toTableID == match.id {
+                    add(r.fromTableID)
+                    add(r.toTableID)
+                }
+            }
+            // Next prioritize tables with the most foreign key connections
+            var degree: [String: Int] = [:]
+            for r in model.relations {
+                degree[r.fromTableID, default: 0] += 1
+                degree[r.toTableID, default: 0] += 1
+            }
+            let byDegree = model.tables.sorted { (degree[$0.id] ?? 0) > (degree[$1.id] ?? 0) }
+            for table in byDegree where picked.count < ERDiagramViewModel.defaultInitialTables {
+                add(table.id)
+            }
+            vm.visibleTableIDs = pickedSet
+        }
+        autoLayout()
+    }
+
+    private func expandNeighbors(of tableID: String) {
+        var next = vm.visibleTableIDs
+        for r in model.relations where r.fromTableID == tableID || r.toTableID == tableID {
+            if next.count >= ERDiagramViewModel.maxCanvasTables { break }
+            next.insert(r.fromTableID)
+            if next.count >= ERDiagramViewModel.maxCanvasTables { break }
+            next.insert(r.toTableID)
+        }
+        vm.visibleTableIDs = next
+        autoLayout()
+    }
+
     private func autoLayout() {
-        let colsPerRow = max(2, Int(ceil(sqrt(Double(max(1, model.tables.count))))))
+        let tables = visibleTables
+        let colsPerRow = max(2, Int(ceil(sqrt(Double(max(1, tables.count))))))
         let horizontalGap: CGFloat = 70
         let verticalGap: CGFloat = 60
         var newPositions: [String: CGPoint] = [:]
         var yCursor: CGFloat = 60
         var rowMaxHeight: CGFloat = 0
 
-        for (index, table) in model.tables.enumerated() {
+        for (index, table) in tables.enumerated() {
             let col = index % colsPerRow
             if col == 0 && index > 0 {
                 yCursor += rowMaxHeight + verticalGap
@@ -219,9 +307,10 @@ struct ERDiagramView: View {
     }
 
     private var canvasSize: CGSize {
-        let maxX = (vm.positions.values.map(\.x).max() ?? 800) + cardWidth
-        let maxY = (vm.positions.values.map(\.y).max() ?? 600) + 320
-        return CGSize(width: max(1000, maxX), height: max(680, maxY))
+        let activePositions = visibleTables.compactMap { vm.positions[$0.id] }
+        let maxX = (activePositions.map(\.x).max() ?? 700) + cardWidth
+        let maxY = (activePositions.map(\.y).max() ?? 520) + 300
+        return CGSize(width: min(12000, max(900, maxX)), height: min(12000, max(620, maxY)))
     }
 
     var body: some View { panelContent.workbenchTheme() }
@@ -235,48 +324,140 @@ struct ERDiagramView: View {
                                        description: Text(ui("创建表后即可在此查看实体关系图。")))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView([.horizontal, .vertical]) {
-                    diagramCanvas
-                        .frame(width: canvasSize.width * vm.scale, height: canvasSize.height * vm.scale, alignment: .topLeading)
-                        .simultaneousGesture(MagnifyGesture().onChanged { value in
-                            let base = pinchStart ?? vm.scale
-                            pinchStart = base
-                            vm.scale = min(2, max(0.5, base * value.magnification))
-                        }.onEnded { _ in pinchStart = nil })
+                HSplitView {
+                    if vm.showSidebar {
+                        tablePickerSidebar
+                            .frame(minWidth: 230, idealWidth: 255, maxWidth: 320)
+                    }
+                    Group {
+                        if visibleTables.isEmpty {
+                            ContentUnavailableView(ui("画布为空"), systemImage: "square.grid.2x2",
+                                                   description: Text(ui("请在左侧勾选要展示的表，最多同时显示 60 张表。")))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            ScrollView([.horizontal, .vertical]) {
+                                diagramCanvas
+                                    .frame(width: canvasSize.width * vm.scale, height: canvasSize.height * vm.scale, alignment: .topLeading)
+                                    .simultaneousGesture(MagnifyGesture().onChanged { value in
+                                        let base = pinchStart ?? vm.scale
+                                        pinchStart = base
+                                        vm.scale = min(2, max(0.35, base * value.magnification))
+                                    }.onEnded { _ in pinchStart = nil })
+                            }
+                            .background(Color(nsColor: .underPageBackgroundColor))
+                        }
+                    }
                 }
-                .background(Color(nsColor: .underPageBackgroundColor))
             }
             Divider()
             footer
         }
-        .frame(width: 1080, height: 720)
-        .onAppear { autoLayout() }
+        .frame(width: 1120, height: 740)
+        .onAppear { initializeSelection() }
     }
 
-    private var toolbar: some View {
-        HStack(spacing: 12) {
-            Label((AppLanguage.english ? "ER Diagram · \(model.title)" : "ER 关系图 · \(model.title)"), systemImage: "point.3.connected.trianglepath.dotted")
-                .font(.title3.weight(.semibold))
-            Text((AppLanguage.english ? "\(model.tables.count) tables · \(model.relations.count) foreign keys" : "\(model.tables.count) 张表 · \(model.relations.count) 条外键关系"))
-                .font(.caption).foregroundStyle(.secondary)
-            Spacer()
+    private var tablePickerSidebar: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(ui("高亮搜索表名"), text: $vm.search)
+                Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(.secondary)
+                TextField(ui("搜索表名或备注…"), text: $vm.search)
                     .textFieldStyle(.plain)
-                    .frame(width: 140)
+                    .font(.callout)
+                if !vm.search.isEmpty {
+                    Button { vm.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                        .buttonStyle(.plain)
+                }
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
 
+            if allSchemas.count > 1 {
+                Picker("Schema", selection: $vm.schemaFilter) {
+                    Text(ui("全部 Schema")).tag("")
+                    ForEach(allSchemas, id: \.self) { Text($0).tag($0) }
+                }.labelsHidden().controlSize(.small)
+            }
+
+            HStack(spacing: 8) {
+                Toggle(ui("仅看有外键"), isOn: $vm.onlyWithRelations)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                Spacer()
+                Button(ui("清空")) {
+                    vm.visibleTableIDs = []
+                    vm.positions = [:]
+                }.buttonStyle(.borderless).font(.caption)
+            }
+
+            Text(AppLanguage.english
+                 ? "Showing \(vm.visibleTableIDs.count)/\(model.tables.count) tables (max \(ERDiagramViewModel.maxCanvasTables))"
+                 : "画布已选 \(vm.visibleTableIDs.count) / 共 \(model.tables.count) 张（上限 \(ERDiagramViewModel.maxCanvasTables)）")
+                .font(.caption2).foregroundStyle(.secondary)
+
+            Divider()
+
+            List(sidebarTables) { table in
+                let checked = vm.visibleTableIDs.contains(table.id)
+                let disabledAdd = !checked && vm.visibleTableIDs.count >= ERDiagramViewModel.maxCanvasTables
+                HStack(spacing: 6) {
+                    Toggle("", isOn: Binding(
+                        get: { checked },
+                        set: { on in
+                            if on {
+                                guard vm.visibleTableIDs.count < ERDiagramViewModel.maxCanvasTables else { return }
+                                vm.visibleTableIDs.insert(table.id)
+                            } else {
+                                vm.visibleTableIDs.remove(table.id)
+                            }
+                            autoLayout()
+                        }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.checkbox)
+                    .disabled(disabledAdd)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(table.object.name).font(.system(size: 12)).lineLimit(1)
+                        if let comment = table.object.comment {
+                            Text(comment).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 2)
+                    if relatedTableIDs.contains(table.id) {
+                        Image(systemName: "link").font(.caption2).foregroundStyle(.blue)
+                    }
+                }
+            }.listStyle(.plain)
+        }
+        .padding(10)
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 10) {
+            Button { vm.showSidebar.toggle() } label: {
+                Image(systemName: "sidebar.left")
+            }.help(ui("切换表选择器"))
+            Label((AppLanguage.english ? "ER Diagram · \(model.title)" : "ER 关系图 · \(model.title)"), systemImage: "point.3.connected.trianglepath.dotted")
+                .font(.title3.weight(.semibold))
+            Text((AppLanguage.english
+                  ? "\(visibleTables.count)/\(model.tables.count) tables · \(visibleRelations.count) relations"
+                  : "已显示 \(visibleTables.count)/\(model.tables.count) 张表 · \(visibleRelations.count) 条外键"))
+                .font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            if let selID = vm.selectedTableID {
+                Button(ui("展开关联表"), systemImage: "link.badge.plus") {
+                    expandNeighbors(of: selID)
+                }.controlSize(.small)
+            }
             HStack(spacing: 4) {
-                Button { vm.scale = max(0.5, vm.scale - 0.15) } label: { Image(systemName: "minus.magnifyingglass") }
+                Button { vm.scale = max(0.35, vm.scale - 0.15) } label: { Image(systemName: "minus.magnifyingglass") }
                 Text("\(Int(vm.scale * 100))%").font(.caption.monospacedDigit()).frame(width: 42)
                 Button { vm.scale = min(2.0, vm.scale + 0.15) } label: { Image(systemName: "plus.magnifyingglass") }
                 Button(ui("重置布局")) { vm.scale = 1.0; autoLayout() }
             }
             Button(ui("导出 PNG…"), systemImage: "square.and.arrow.up") { exportPNG() }
+                .disabled(visibleTables.isEmpty)
             Button(ui("关闭")) { dismiss() }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
@@ -285,23 +466,26 @@ struct ERDiagramView: View {
 
     private var diagramCanvas: some View {
         ZStack(alignment: .topLeading) {
-            // Subtle dot grid background
+            // Lightweight grid + foreign key curves
             Canvas { context, size in
-                let step: CGFloat = 24
-                var path = Path()
+                let step: CGFloat = 32
+                var grid = Path()
                 var x: CGFloat = step
                 while x < size.width {
-                    var y: CGFloat = step
-                    while y < size.height {
-                        path.addEllipse(in: CGRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6))
-                        y += step
-                    }
+                    grid.move(to: CGPoint(x: x, y: 0))
+                    grid.addLine(to: CGPoint(x: x, y: size.height))
                     x += step
                 }
-                context.fill(path, with: .color(.secondary.opacity(0.18)))
+                var y: CGFloat = step
+                while y < size.height {
+                    grid.move(to: CGPoint(x: 0, y: y))
+                    grid.addLine(to: CGPoint(x: size.width, y: y))
+                    y += step
+                }
+                context.stroke(grid, with: .color(.secondary.opacity(0.08)), lineWidth: 0.75)
 
-                // Draw foreign key relations
-                for relation in model.relations {
+                // Draw foreign key relations among visible tables
+                for relation in visibleRelations {
                     guard let fromPos = vm.positions[relation.fromTableID],
                           let toPos = vm.positions[relation.toTableID] else { continue }
                     let highlighted = vm.selectedTableID == relation.fromTableID || vm.selectedTableID == relation.toTableID
@@ -327,7 +511,7 @@ struct ERDiagramView: View {
             }
             .frame(width: canvasSize.width, height: canvasSize.height)
 
-            ForEach(model.tables) { table in
+            ForEach(visibleTables) { table in
                 let center = vm.positions[table.id] ?? CGPoint(x: 200, y: 200)
                 let matched = !vm.search.isEmpty && table.object.name.localizedCaseInsensitiveContains(vm.search)
                 let isSelected = vm.selectedTableID == table.id

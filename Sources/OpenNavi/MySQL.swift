@@ -66,6 +66,8 @@ final class MySQL {
         tunnel?.close()
     }
 
+    var isConnected: Bool { handle != nil && mysql_ping(handle) == 0 }
+
     private var db: UnsafeMutablePointer<MYSQL> { handle! }
     static func identifier(_ name: String) -> String { "`" + name.replacingOccurrences(of: "`", with: "``") + "`" }
     static func qualified(_ object: DatabaseObject) -> String { [object.schema, object.name].compactMap { $0 }.map(identifier).joined(separator: ".") }
@@ -135,10 +137,13 @@ final class MySQL {
     }
 
     func objects() throws -> [DatabaseObject] {
-        let result = try run("SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM information_schema.tables WHERE TABLE_SCHEMA NOT IN ('mysql','information_schema','performance_schema','sys') ORDER BY TABLE_SCHEMA,TABLE_NAME", limit: Int.max)
+        let result = try run("SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, TABLE_COMMENT FROM information_schema.tables WHERE TABLE_SCHEMA NOT IN ('mysql','information_schema','performance_schema','sys') ORDER BY TABLE_SCHEMA,TABLE_NAME", limit: Int.max)
         return result.rows.compactMap { row in
             guard let schema = row[0], let name = row[1] else { return nil }
-            return DatabaseObject(schema: schema, name: name, isView: row[2] == "VIEW")
+            let isView = row[2] == "VIEW"
+            let raw = row.count > 3 ? row[3]?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+            let comment = (raw?.isEmpty == false && !(isView && raw == "VIEW")) ? raw : nil
+            return DatabaseObject(schema: schema, name: name, isView: isView, comment: comment)
         }
     }
 
