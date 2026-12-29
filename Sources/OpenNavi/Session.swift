@@ -442,6 +442,17 @@ actor Session {
     }
     #endif
 
+    func columnNames(for object: DatabaseObject) -> [String] {
+        (try? withReconnect {
+            switch connection {
+            case .sqlite(let db): return try db.columnNames(for: object)
+            case .postgres(let db): return try db.columnNames(for: object)
+            case .mysql(let db): return try db.columnNames(for: object)
+            case nil: return []
+            }
+        }) ?? []
+    }
+
     func completionWords(for objects: [DatabaseObject]) -> [String] {
         var words = Set(objects.map(\.name))
         for object in objects.prefix(30) {

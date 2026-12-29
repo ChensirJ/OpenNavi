@@ -835,6 +835,23 @@ enum AppLanguage {
         "选择要在当前连接执行的 .sql 脚本文件。": "Choose an SQL file to execute on this connection.",
         "导出表结构（DDL）与数据（INSERT 语句）为 SQL 脚本。": "Dump schema (DDL) and data (INSERT) as SQL.",
         "\n\n请先确认连接和备份，已提交的更改可能无法撤销。": "Check the connection and backups first. Committed changes may be irreversible.",
+        "已复制单元格值": "Copied cell value",
+        "复制列名": "Copy Column Name",
+        "已复制列名": "Copied column name",
+        "已复制 WHERE 条件": "Copied WHERE clause",
+        "复制整行 (TSV)": "Copy Row as TSV",
+        "已复制整行 (TSV)": "Copied row as TSV",
+        "已复制整行为 SQL INSERT": "Copied row as SQL INSERT",
+        "已复制整行为 JSON": "Copied row as JSON",
+        "提示：WHERE 后缺少筛选条件，例如 column = 'value'": "Hint: add a condition after WHERE, e.g. column = 'value'",
+        "提示：FROM 后缺少表名": "Hint: specify a table name after FROM",
+        "提示：BY 后缺少字段名": "Hint: specify a column name after BY",
+        "提示：JOIN 后缺少关联表名和 ON 条件": "Hint: specify a table and ON condition after JOIN",
+        "提示：逻辑运算符后缺少条件表达式": "Hint: add a condition after the logical operator",
+        "提示：SELECT 后缺少查询列（如 * 或字段名）": "Hint: specify columns or * after SELECT",
+        "提示：末尾存在多余的逗号": "Hint: trailing comma at the end",
+        "提示：表名或 Schema 不存在，请检查拼写或加引号": "Hint: table or schema not found; check spelling or quotes",
+        "提示：字段名不存在，可输入表名/别名加点号查看补全": "Hint: column not found; type table/alias + '.' for completion",
     ]
 }
 

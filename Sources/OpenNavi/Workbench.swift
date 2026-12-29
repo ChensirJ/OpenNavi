@@ -120,6 +120,7 @@ final class WorkbenchState: ObservableObject {
         let message: String
         let icon: String
         var error = false
+        var errorLine: Int? = nil
     }
     @Published var sqlFeedback = SQLFeedback(message: ui("等待输入 SQL。"), icon: "text.badge.checkmark")
     @Published private(set) var backupError: String?
@@ -144,6 +145,7 @@ final class WorkbenchState: ObservableObject {
     @Published var tablePendingTruncate: DatabaseObject?
     @Published var lastDurationMs: Int?
     @Published var completionWords: [String] = []
+    @Published var tableColumnsCache: [String: [String]] = [:]
     @Published var extraObjects: [ExtraDatabaseObject] = []
     enum ObjectCategoryFilter: String, CaseIterable {
         case tablesAndViews = "表/视图"
@@ -770,6 +772,7 @@ final class WorkbenchState: ObservableObject {
         activeEngine = .sqlite
         connectionColor = nil
         completionWords = []
+        tableColumnsCache = [:]
         extraObjects = []
         status = ui("已断开连接。")
     }
@@ -1531,7 +1534,17 @@ struct WorkbenchView: View {
         VStack(spacing: 0) {
             editorBar.fixedSize(horizontal: false, vertical: true)
             Divider()
-            SQLEditor(text: $model.sql, selection: $model.selection, postgres: model.activeEngine == .postgres, completionWords: model.completionWords)
+            SQLEditor(
+                text: $model.sql,
+                selection: $model.selection,
+                postgres: model.activeEngine == .postgres,
+                completionCatalog: SQLCompletionCatalog(
+                    tables: model.objects,
+                    columnsByTable: model.tableColumnsCache,
+                    fallbackColumns: model.completionWords
+                ),
+                syntaxErrorLine: model.sqlFeedback.error ? model.sqlFeedback.errorLine : nil
+            )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
             sqlValidationBar.fixedSize(horizontal: false, vertical: true)
@@ -1541,12 +1554,18 @@ struct WorkbenchView: View {
     private var sqlValidationBar: some View {
         let request = ValidationRequest(sql: selectedSQL, tab: model.activeQueryTab, connection: model.connectionLabel,
                                         sqlite: model.sqliteOpen, busy: model.busy)
-        return Label(model.sqlFeedback.message, systemImage: model.sqlFeedback.icon)
-            .font(.caption).foregroundStyle(model.sqlFeedback.error ? Color.red : Color.secondary)
-            .lineLimit(1).help(model.sqlFeedback.message)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Self.contentInset).padding(.vertical, 3)
-            .background(WorkbenchPalette.canvas)
-            .task(id: request) { await validateEditorSQL(request) }
+        return HStack(spacing: 5) {
+            Image(systemName: model.sqlFeedback.icon)
+            Text(model.sqlFeedback.message)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .font(.caption).foregroundStyle(model.sqlFeedback.error ? Color.red : Color.secondary)
+        .help(model.sqlFeedback.message)
+        .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
+        .padding(.horizontal, Self.contentInset)
+        .background(WorkbenchPalette.canvas)
+        .task(id: request) { await validateEditorSQL(request) }
     }
 
     @MainActor private func validateEditorSQL(_ request: ValidationRequest) async {
@@ -1580,8 +1599,26 @@ struct WorkbenchView: View {
                                       icon: checked ? "checkmark.circle" : "info.circle")
         } catch {
             guard !Task.isCancelled else { return }
-            model.sqlFeedback = .init(message: error.localizedDescription.replacingOccurrences(of: "\n", with: " "),
-                                      icon: "exclamationmark.triangle.fill", error: true)
+            let analyzed = SQLCompletionEngine.syntaxHint(sql: request.sql, errorMessage: error.localizedDescription)
+            model.sqlFeedback = .init(message: analyzed.summary,
+                                      icon: "exclamationmark.triangle.fill", error: true, errorLine: analyzed.line)
+        }
+        await preloadReferencedTableColumns(in: request.sql)
+    }
+
+    @MainActor private func preloadReferencedTableColumns(in sql: String) async {
+        guard model.connectionLabel != nil, !model.objects.isEmpty else { return }
+        let refs = SQLCompletionEngine.referencedTableNames(in: sql)
+        for ref in refs.prefix(5) {
+            let lower = ref.lowercased()
+            let bare = lower.split(separator: ".").last.map(String.init) ?? lower
+            if model.tableColumnsCache[lower] != nil || model.tableColumnsCache[bare] != nil { continue }
+            guard let target = model.objects.first(where: { $0.label.lowercased() == lower || $0.name.lowercased() == bare }) else { continue }
+            let cols = await model.session.columnNames(for: target)
+            if !cols.isEmpty {
+                model.tableColumnsCache[target.name.lowercased()] = cols
+                model.tableColumnsCache[target.label.lowercased()] = cols
+            }
         }
     }
 
@@ -2670,12 +2707,17 @@ struct WorkbenchView: View {
                         } header: {
                             resultHeader(result.columns, widths: widths).fontWeight(.semibold)
                                 .background(WorkbenchPalette.canvas)
+                                .id("result-top")
                         }
                     }
                 }
-                    .onChange(of: model.gridEdit?.inserts.count ?? 0) { old, count in
-                        if count > old { reader.scrollTo("insert-\(count-1)", anchor: .leading) }
-                    }
+                .id("result-scroll-\(model.resultPage)-\(model.resultFilter)")
+                .onChange(of: model.resultFilter) { _, _ in
+                    model.resultPage = 0
+                }
+                .onChange(of: model.gridEdit?.inserts.count ?? 0) { old, count in
+                    if count > old { reader.scrollTo("insert-\(count-1)", anchor: .leading) }
+                }
                 }
                 }
             }
@@ -2848,6 +2890,7 @@ struct WorkbenchView: View {
                     } else {
                         Text(displayed ?? "NULL").lineLimit(1)
                             .foregroundStyle(displayed == nil ? Color.secondary : Color.primary)
+                            .textSelection(.enabled)
                             .help(displayed ?? "NULL")
                         Spacer(minLength: 0)
                         if serverTableFilter, model.gridEditableColumns.contains(model.result.columns[index]) {
@@ -2872,24 +2915,39 @@ struct WorkbenchView: View {
                         Button(ui("复制单元格值"), systemImage: "doc.on.doc") {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(displayed ?? "NULL", forType: .string)
+                            model.status = ui("已复制单元格值")
+                        }
+                        Button(ui("复制列名")) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(colName, forType: .string)
+                            model.status = ui("已复制列名")
                         }
                         Button(ui("复制为 WHERE 条件")) {
                             let id = model.activeEngine == .mysql ? MySQL.identifier(colName) : Database.identifier(colName)
                             let cond = displayed == nil ? "\(id) IS NULL" : "\(id) = \(ResultExporter.sqlLiteral(displayed))"
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(cond, forType: .string)
+                            model.status = ui("已复制 WHERE 条件")
                         }
                         Divider()
+                        Button(ui("复制整行 (TSV)")) {
+                            let tsv = cells.map { $0 ?? "NULL" }.joined(separator: "\t")
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(tsv, forType: .string)
+                            model.status = ui("已复制整行 (TSV)")
+                        }
                         Button(ui("复制整行为 SQL INSERT")) {
                             let tbl = model.selectedTable?.name ?? "exported_table"
                             let sql = ResultExporter.rowAsInsert(tableName: tbl, columns: model.result.columns, row: cells, mysql: model.activeEngine == .mysql)
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(sql, forType: .string)
+                            model.status = ui("已复制整行为 SQL INSERT")
                         }
                         Button(ui("复制整行为 JSON")) {
                             let json = ResultExporter.rowAsJSON(columns: model.result.columns, row: cells)
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(json, forType: .string)
+                            model.status = ui("已复制整行为 JSON")
                         }
                     }
                 Divider().frame(width: 4)
