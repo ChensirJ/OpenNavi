@@ -64,6 +64,8 @@ final class WorkbenchState: ObservableObject {
         let feedback: StatusFeedback
         let tableTab: TableTab
         let completionWords: [String]
+        let tableColumnsCache: [String: [String]]
+        let availableDatabases: [String]
         let extraObjects: [ExtraDatabaseObject]
     }
     private var inactiveConnections: [String: TabConnection] = [:]
@@ -91,10 +93,19 @@ final class WorkbenchState: ObservableObject {
         let table: DatabaseObject?
         let hasPrevious: Bool
         let gridColumns: [EditColumn]
+        let columnComments: [String: String]
     }
     private var queryOutputs: [String: QueryOutput] = [:]
     @Published var selection = NSRange(location: 0, length: 0)
-    @Published var result = QueryResult()
+    struct ResultCellCoord: Equatable { let row: Int; let column: Int }
+    @Published var resultGeneration = 0
+    @Published var selectedResultCell: ResultCellCoord?
+    @Published var result = QueryResult() {
+        didSet {
+            resultGeneration &+= 1
+            selectedResultCell = nil
+        }
+    }
     @Published private(set) var queryBatch: QueryBatch?
     @Published private(set) var queryResultIndex = 0
     @Published var busy = false
@@ -146,7 +157,80 @@ final class WorkbenchState: ObservableObject {
     @Published var lastDurationMs: Int?
     @Published var completionWords: [String] = []
     @Published var tableColumnsCache: [String: [String]] = [:]
+    @Published var resultColumnComments: [String: String] = [:]
+    private var tableColumnCommentsCache: [String: [String: String]] = [:]
+    @Published var availableDatabases: [String] = []
+    @Published var jumpToLineRequest: (id: Int, line: Int)?
+    private var nextJumpID = 1
     @Published var extraObjects: [ExtraDatabaseObject] = []
+
+    var canCancelActiveQuery: Bool { busy && activeEngine != .sqlite && connectionLabel != nil }
+
+    func cancelActiveQuery() {
+        guard canCancelActiveQuery else { return }
+        status = ui("正在停止查询…")
+        session.cancelActiveQuery()
+    }
+
+    func requestJumpToLine(_ line: Int) {
+        jumpToLineRequest = (nextJumpID, line)
+        nextJumpID += 1
+    }
+
+    var currentDatabaseName: String {
+        switch activeEngine {
+        case .postgres: return postgres.database
+        case .mysql: return mysql.database
+        case .sqlite, .redis: return ""
+        }
+    }
+
+    func fetchColumnComments(for table: DatabaseObject) async -> [String: String] {
+        let key = table.label.lowercased()
+        if let cached = tableColumnCommentsCache[key] { return cached }
+        let fetched = await session.columnComments(for: table)
+        tableColumnCommentsCache[key] = fetched
+        return fetched
+    }
+
+    func fetchColumnComments(forSQL sql: String) async -> [String: String] {
+        let refs = SQLCompletionEngine.referencedTableNames(in: sql)
+        guard !refs.isEmpty else { return [:] }
+        var merged: [String: String] = [:]
+        for ref in refs.prefix(5) {
+            let lower = ref.lowercased()
+            let bare = lower.split(separator: ".").last.map(String.init) ?? lower
+            guard let target = objects.first(where: { $0.label.lowercased() == lower || $0.name.lowercased() == bare }) else { continue }
+            let comments = await fetchColumnComments(for: target)
+            for (k, v) in comments where merged[k] == nil {
+                merged[k] = v
+            }
+        }
+        return merged
+    }
+
+    @MainActor func switchDatabase(_ name: String) async {
+        guard !busy, gridEdit == nil, !name.isEmpty, name != currentDatabaseName else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let switched = try await session.switchDatabase(name)
+            if activeEngine == .postgres { postgres.database = name }
+            else if activeEngine == .mysql { mysql.database = name }
+            objects = switched.objects
+            selectedTable = nil
+            tableColumnsCache = [:]
+            tableColumnCommentsCache = [:]
+            resultColumnComments = [:]
+            completionWords = await session.completionWords(for: switched.objects)
+            extraObjects = await session.extraObjects()
+            availableDatabases = await session.listDatabases()
+            updateConnectionLabel(switched.label)
+            status = (AppLanguage.english ? "Switched to \(name) · \(switched.objects.count) tables or views" : "已切换至 \(name) · \(switched.objects.count) 个表或视图")
+        } catch {
+            failure = error.localizedDescription
+        }
+    }
     enum ObjectCategoryFilter: String, CaseIterable {
         case tablesAndViews = "表/视图"
         case functions = "函数"
@@ -404,6 +488,8 @@ final class WorkbenchState: ObservableObject {
             selectedTable = nil
             batchDestination = BatchDestination(sqlite: url)
             completionWords = await session.completionWords(for: objects)
+            tableColumnsCache = [:]
+            availableDatabases = []
             extraObjects = await session.extraObjects()
             loadSQLiteFiles()
             sqliteFiles.removeAll { $0 == url }
@@ -431,6 +517,8 @@ final class WorkbenchState: ObservableObject {
             selectedTable = nil
             batchDestination = nil
             completionWords = await session.completionWords(for: objects)
+            tableColumnsCache = [:]
+            availableDatabases = await session.listDatabases()
             extraObjects = await session.extraObjects()
             status = (AppLanguage.english ? "Connected to MySQL · \(objects.count) tables or views" : "已连接 MySQL · \(objects.count) 个表或视图")
             showPostgres = false
@@ -607,6 +695,8 @@ final class WorkbenchState: ObservableObject {
             connectionColor = settings.profileColor
             batchDestination = BatchDestination(postgres: settings)
             completionWords = await session.completionWords(for: catalog)
+            tableColumnsCache = [:]
+            availableDatabases = await session.listDatabases()
             extraObjects = await session.extraObjects()
             updateConnectionLabel(settings.label)
             status = (AppLanguage.english ? "Opened \(settings.label) · \(catalog.count) tables or views" : "已打开 \(settings.label) · \(catalog.count) 个表或视图")
@@ -627,12 +717,14 @@ final class WorkbenchState: ObservableObject {
             let catalog = try await session.openSibling(sibling)
             let words = await sibling.completionWords(for: catalog)
             let extras = await sibling.extraObjects()
+            let dbs = await sibling.listDatabases()
             busy = false
             appendQueryTab(TabConnection(session: sibling, label: label, objects: catalog,
                 selectedTable: nil, sqlite: sqliteOpen, engine: activeEngine,
                 color: connectionColor, destination: batchDestination, postgres: postgres,
                 mysql: mysql, feedback: StatusFeedback(message: label), tableTab: .data,
-                completionWords: words, extraObjects: extras))
+                completionWords: words, tableColumnsCache: tableColumnsCache,
+                availableDatabases: dbs, extraObjects: extras))
         } catch {
             busy = false
             failure = error.localizedDescription
@@ -704,9 +796,10 @@ final class WorkbenchState: ObservableObject {
                                                            selectedTable: selectedTable, sqlite: sqliteOpen, engine: activeEngine,
                                                             color: connectionColor, destination: batchDestination,
                                                             postgres: postgres, mysql: mysql, feedback: feedback, tableTab: tableTab,
-                                                            completionWords: completionWords, extraObjects: extraObjects)
+                                                            completionWords: completionWords, tableColumnsCache: tableColumnsCache,
+                                                            availableDatabases: availableDatabases, extraObjects: extraObjects)
         querySQL[activeQueryTab] = sql
-        queryOutputs[activeQueryTab] = QueryOutput(batch: queryBatch, resultIndex: queryResultIndex, result: result, filter: resultFilter, appliedFilter: appliedTableFilter, sort: tableSort, columnFilter: columnFilter, page: resultPage, mode: resultMode, formRow: formRow, table: pagedTable, hasPrevious: hasPreviousTablePage, gridColumns: gridColumns)
+        queryOutputs[activeQueryTab] = QueryOutput(batch: queryBatch, resultIndex: queryResultIndex, result: result, filter: resultFilter, appliedFilter: appliedTableFilter, sort: tableSort, columnFilter: columnFilter, page: resultPage, mode: resultMode, formRow: formRow, table: pagedTable, hasPrevious: hasPreviousTablePage, gridColumns: gridColumns, columnComments: resultColumnComments)
         activeQueryTab = name
         let connection = inactiveConnections.removeValue(forKey: name)
         session = connection?.session ?? Session()
@@ -722,6 +815,8 @@ final class WorkbenchState: ObservableObject {
         feedback = connection?.feedback ?? StatusFeedback(message: ui("打开 SQLite 或连接 PostgreSQL / MySQL。"))
         tableTab = connection?.tableTab ?? .data
         completionWords = connection?.completionWords ?? []
+        tableColumnsCache = connection?.tableColumnsCache ?? [:]
+        availableDatabases = connection?.availableDatabases ?? []
         extraObjects = connection?.extraObjects ?? []
         objectSearch = ""
         sql = querySQL[name] ?? "SELECT 1;"
@@ -741,6 +836,7 @@ final class WorkbenchState: ObservableObject {
         pagedTable = output?.table
         hasPreviousTablePage = output?.hasPrevious ?? false
         gridColumns = output?.gridColumns ?? []
+        resultColumnComments = output?.columnComments ?? [:]
     }
 
     func updateConnectionLabel(_ label: String?) {
@@ -773,6 +869,9 @@ final class WorkbenchState: ObservableObject {
         connectionColor = nil
         completionWords = []
         tableColumnsCache = [:]
+        tableColumnCommentsCache = [:]
+        resultColumnComments = [:]
+        availableDatabases = []
         extraObjects = []
         status = ui("已断开连接。")
     }
@@ -894,6 +993,28 @@ final class WorkbenchState: ObservableObject {
         }
     }
 
+    @MainActor func moveGridEditColumn(delta: Int) {
+        guard let draft = gridEdit, let active = draft.active, !draft.saving else { return }
+        if let insertIdx = active.insertIndex {
+            let insertableCols = draft.columns.indices.filter { draft.columns[$0].insertable }
+            guard let pos = insertableCols.firstIndex(of: active.column) else { return }
+            let nextPos = pos + delta
+            if insertableCols.indices.contains(nextPos) {
+                selectNewGridCell(.init(row: .insert(insertIdx), column: insertableCols[nextPos]))
+            }
+        } else {
+            let editableCols = result.columns.indices.filter { gridEditableColumns.contains(result.columns[$0]) }
+            guard let pos = editableCols.firstIndex(of: active.column) else { return }
+            let nextPos = pos + delta
+            if editableCols.indices.contains(nextPos) {
+                let targetCol = editableCols[nextPos]
+                if let rowIdx = result.rows.indices.first(where: { gridCell(row: $0, column: active.column)?.row == active.row }) {
+                    Task { await beginGridEdit(row: rowIdx, column: targetCol) }
+                }
+            }
+        }
+    }
+
     @MainActor func beginGridEdit(row: Int, column: Int) async {
         guard !busy, gridEdit?.saving != true, let table = pagedTable, result.rows.indices.contains(row), result.columns.indices.contains(column),
               gridEditableColumns.contains(result.columns[column]), let cell = gridCell(row: row, column: column) else { return }
@@ -1005,6 +1126,7 @@ final class WorkbenchState: ObservableObject {
         appendNextSort = false
         self.columnFilter = columnFilter
         selectedTable = table
+        resultColumnComments = await fetchColumnComments(for: table)
         tableTab = .data
         resultMode = keepRecordForm && payload.paged ? .record : .table
         formRow = 0
@@ -1026,6 +1148,9 @@ final class WorkbenchState: ObservableObject {
 struct WorkbenchView: View {
     fileprivate static let contentInset: CGFloat = 14
     @ObservedObject var model: WorkbenchState
+    @State private var collapsedSchemas: Set<String> = []
+    @State private var showDatabasePicker = false
+    @State private var showToolbox = false
     var exportDestination: ((QueryResult, Bool) -> URL?)? = nil
 
     private struct ValidationRequest: Equatable {
@@ -1087,26 +1212,7 @@ struct WorkbenchView: View {
                 model.showDashboard = true
             }
 
-            Menu {
-                Section(ui("比较与迁移")) {
-                    Button(ui("结构比较…"), systemImage: "rectangle.2.swap", action: compareStructure).disabled(!connected)
-                    Button(ui("数据比较与同步…"), systemImage: "arrow.left.arrow.right", action: compareData).disabled(model.selectedTable?.isView != false)
-                    Button(ui("跨库数据传输…"), systemImage: "arrow.triangle.2.circlepath.doc.on.clipboard") { model.showDataTransfer = true }.disabled(!connected)
-                }
-                Section(ui("运维与管理")) {
-                    Button(ui("服务器监控…"), systemImage: "waveform.path.ecg") { model.showServerMonitor = true }.disabled(!connected)
-                    Button(ui("用户与权限管理…"), systemImage: "person.badge.key") { model.showUserManager = true }.disabled(!connected || model.activeEngine == .sqlite)
-                    Button(ui("Redis 工作台…"), systemImage: "bolt.horizontal.circle") { model.showRedis = true }
-                }
-                Section(ui("脚本与备份")) {
-                    Button(ui("运行 SQL 文件…"), systemImage: "doc.badge.gearshape") { executeSQLFile() }.disabled(!connected)
-                    Button(ui("转储数据库 SQL…"), systemImage: "arrow.down.doc") {
-                        if let name = model.connectionLabel { dumpDatabaseSQL(objects: model.objects, name: name) }
-                    }.disabled(!connected)
-                    Button(ui("批作业与定时计划…"), systemImage: "clock.arrow.circlepath") { model.showBatchJobs = true }
-                    Button(ui("备份中心…"), systemImage: "externaldrive") { commandContext.perform(.backup) }.disabled(!model.canPerform(.backup))
-                }
-            } label: {
+            Button { showToolbox.toggle() } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "square.grid.2x2")
                         .font(.system(size: 13, weight: .medium))
@@ -1119,32 +1225,113 @@ struct WorkbenchView: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 28)
+                .foregroundStyle(editing ? Color.secondary.opacity(0.5) : Color.primary)
                 .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
+                .contentShape(RoundedRectangle(cornerRadius: 7))
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
             .fixedSize()
             .disabled(editing)
+            .popover(isPresented: $showToolbox, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 2) {
+                    toolboxSection(ui("比较与迁移"))
+                    toolboxRow(ui("结构比较…"), icon: "rectangle.2.swap", disabled: !connected) { compareStructure() }
+                    toolboxRow(ui("数据比较与同步…"), icon: "arrow.left.arrow.right", disabled: model.selectedTable?.isView != false) { compareData() }
+                    toolboxRow(ui("跨库数据传输…"), icon: "arrow.triangle.2.circlepath.doc.on.clipboard", disabled: !connected) { model.showDataTransfer = true }
+                    Divider().padding(.vertical, 4)
+                    toolboxSection(ui("运维与管理"))
+                    toolboxRow(ui("服务器监控…"), icon: "waveform.path.ecg", disabled: !connected) { model.showServerMonitor = true }
+                    toolboxRow(ui("用户与权限管理…"), icon: "person.badge.key", disabled: !connected || model.activeEngine == .sqlite) { model.showUserManager = true }
+                    toolboxRow(ui("Redis 工作台…"), icon: "bolt.horizontal.circle", disabled: false) { model.showRedis = true }
+                    Divider().padding(.vertical, 4)
+                    toolboxSection(ui("脚本与备份"))
+                    toolboxRow(ui("运行 SQL 文件…"), icon: "doc.badge.gearshape", disabled: !connected) { executeSQLFile() }
+                    toolboxRow(ui("转储数据库 SQL…"), icon: "arrow.down.doc", disabled: !connected) {
+                        if let name = model.connectionLabel { dumpDatabaseSQL(objects: model.objects, name: name) }
+                    }
+                    toolboxRow(ui("批作业与定时计划…"), icon: "clock.arrow.circlepath", disabled: false) { model.showBatchJobs = true }
+                    toolboxRow(ui("备份中心…"), icon: "externaldrive", disabled: !model.canPerform(.backup)) { commandContext.perform(.backup) }
+                }
+                .padding(8)
+                .frame(width: 224)
+                .background(WorkbenchPalette.canvas)
+            }
 
             Spacer()
 
             if let connection = model.connectionLabel {
+                let shortConnection = connection.count > 38 ? "\(connection.prefix(18))…\(connection.suffix(18))" : connection
+                let canSwitchDB = model.availableDatabases.count > 1 && !editing
                 HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(model.connectionColor?.swiftUIColor ?? Color.green)
-                            .frame(width: 7, height: 7)
-                        Text(model.activeEngine.rawValue)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        Text(connection)
-                            .font(.system(size: 12, weight: .medium))
-                            .lineLimit(1)
-                            .frame(maxWidth: 270)
+                    Button {
+                        if canSwitchDB { showDatabasePicker.toggle() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(model.connectionColor?.swiftUIColor ?? Color.green)
+                                .frame(width: 7, height: 7)
+                            Text(model.activeEngine.rawValue)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Text(shortConnection)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if canSwitchDB {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
+                        .background(Color.primary.opacity(0.05), in: Capsule())
+                        .contentShape(Capsule())
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 26)
-                    .background(Color.primary.opacity(0.05), in: Capsule())
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help(canSwitchDB ? "\(connection)\n\(ui("点击切换同实例下的其他数据库"))" : connection)
+                    .popover(isPresented: $showDatabasePicker, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(ui("切换数据库"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.top, 8)
+                                .padding(.bottom, 4)
+                            Divider()
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    ForEach(model.availableDatabases, id: \.self) { dbName in
+                                        let isCurrent = dbName == model.currentDatabaseName
+                                        Button {
+                                            showDatabasePicker = false
+                                            Task { await model.switchDatabase(dbName) }
+                                        } label: {
+                                            HStack(spacing: 8) {
+                                                Image(systemName: isCurrent ? "checkmark.circle.fill" : "cylinder")
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
+                                                Text(dbName)
+                                                    .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
+                                                    .foregroundStyle(.primary)
+                                                    .lineLimit(1)
+                                                Spacer(minLength: 12)
+                                            }
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(isCurrent ? Color.accentColor.opacity(0.1) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(6)
+                            }
+                            .frame(maxHeight: 260)
+                        }
+                        .frame(minWidth: 220, maxWidth: 320)
+                    }
 
                     Button(action: refreshConnection) {
                         Image(systemName: "arrow.clockwise")
@@ -1170,6 +1357,38 @@ struct WorkbenchView: View {
         .padding(.horizontal, 14)
         .frame(height: 44)
         .background(WorkbenchPalette.canvas)
+    }
+
+    private func toolboxSection(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.top, 2)
+            .padding(.bottom, 2)
+    }
+
+    private func toolboxRow(_ title: String, icon: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            showToolbox = false
+            action()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 12))
+                    .foregroundStyle(disabled ? .tertiary : .secondary)
+                    .frame(width: 16)
+                Text(title)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(disabled ? .tertiary : .primary)
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
     }
 
     var commandContext: WorkbenchCommandContext {
@@ -1490,6 +1709,13 @@ struct WorkbenchView: View {
                     ProgressView().controlSize(.large)
                     Text(ui("正在处理…")).font(.callout.weight(.medium))
                     Text(model.status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    if model.canCancelActiveQuery {
+                        Button(ui("停止查询"), systemImage: "stop.fill", role: .destructive) {
+                            model.cancelActiveQuery()
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(WorkbenchButtonStyle(primary: true))
+                    }
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 18)
@@ -1537,13 +1763,15 @@ struct WorkbenchView: View {
             SQLEditor(
                 text: $model.sql,
                 selection: $model.selection,
+                tabID: model.activeQueryTab,
                 postgres: model.activeEngine == .postgres,
                 completionCatalog: SQLCompletionCatalog(
                     tables: model.objects,
                     columnsByTable: model.tableColumnsCache,
                     fallbackColumns: model.completionWords
                 ),
-                syntaxErrorLine: model.sqlFeedback.error ? model.sqlFeedback.errorLine : nil
+                syntaxErrorLine: model.sqlFeedback.error ? model.sqlFeedback.errorLine : nil,
+                jumpToLineRequest: model.jumpToLineRequest
             )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
@@ -1554,17 +1782,30 @@ struct WorkbenchView: View {
     private var sqlValidationBar: some View {
         let request = ValidationRequest(sql: selectedSQL, tab: model.activeQueryTab, connection: model.connectionLabel,
                                         sqlite: model.sqliteOpen, busy: model.busy)
+        let errorLine = model.sqlFeedback.error ? model.sqlFeedback.errorLine : nil
         return HStack(spacing: 5) {
             Image(systemName: model.sqlFeedback.icon)
             Text(model.sqlFeedback.message)
                 .lineLimit(1)
                 .truncationMode(.tail)
+            Spacer(minLength: 0)
+            if let errorLine {
+                Text(AppLanguage.english ? "Line \(errorLine) ↗" : "第 \(errorLine) 行 ↗")
+                    .font(.caption2.weight(.medium))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(Color.red.opacity(0.12), in: Capsule())
+            }
         }
         .font(.caption).foregroundStyle(model.sqlFeedback.error ? Color.red : Color.secondary)
-        .help(model.sqlFeedback.message)
+        .help(errorLine != nil ? "\(model.sqlFeedback.message)\n\(ui("点击跳转到报错行"))" : model.sqlFeedback.message)
         .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
         .padding(.horizontal, Self.contentInset)
         .background(WorkbenchPalette.canvas)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let errorLine { model.requestJumpToLine(errorLine) }
+        }
         .task(id: request) { await validateEditorSQL(request) }
     }
 
@@ -1860,49 +2101,73 @@ struct WorkbenchView: View {
     private var objectList: some View {
         List(selection: $model.selectedTable) {
             ForEach(schemaNames, id: \.self) { schema in
+                let schemaObjects = filteredObjects.filter { $0.schema == schema }
+                let isCollapsed = collapsedSchemas.contains(schema) && model.objectSearch.isEmpty
                 Section {
-                    ForEach(filteredObjects.filter { $0.schema == schema }, id: \.self) { object in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Label(object.name, systemImage: object.isView ? "eye" : "tablecells")
-                                .lineLimit(1)
-                            if let comment = object.comment {
-                                Text(comment)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                    if !isCollapsed {
+                        ForEach(schemaObjects, id: \.self) { object in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label(object.name, systemImage: object.isView ? "eye" : "tablecells")
                                     .lineLimit(1)
-                                    .padding(.leading, 22)
+                                if let comment = object.comment {
+                                    Text(comment)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .padding(.leading, 22)
+                                }
                             }
+                            .help(object.comment.map { "\(object.label)\n\($0)" } ?? object.label)
+                                .tag(object)
+                                .contentShape(Rectangle())
+                                .onTapGesture(count: 2) { browse(object) }
+                                .contextMenu {
+                                    Button(ui("浏览数据")) { browse(object) }
+                                    Button(ui("查看列结构")) { describe(object) }
+                                    Button(ui("编辑数据…")) { editTable(object) }.disabled(object.isView)
+                                    Divider()
+                                    Button(ui("设计表…")) { openTableDesigner(for: object) }.disabled(object.isView)
+                                    Button(ui("查看 DDL…")) { inspectDDL(for: object) }
+                                    Button(ui("生成测试数据…")) { openDataGenerator(for: object) }.disabled(object.isView)
+                                    Button(ui("生成 SELECT 查询")) {
+                                        let target = model.activeEngine == .mysql ? MySQL.qualified(object) : object.qualifiedName
+                                        model.sql = "SELECT *\nFROM \(target)\nLIMIT 100;"
+                                    }
+                                    Button(ui("复制对象名")) {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(object.label, forType: .string)
+                                    }
+                                    Divider()
+                                    Button(ui("转储 SQL 文件…")) { dumpDatabaseSQL(objects: [object], name: object.name) }
+                                    if !object.isView {
+                                        Button(ui("清空表数据…"), role: .destructive) { model.tablePendingTruncate = object }
+                                        Button(ui("删除表…"), role: .destructive) { model.tablePendingDrop = object }
+                                    }
+                                }
                         }
-                        .help(object.comment.map { "\(object.label)\n\($0)" } ?? object.label)
-                            .tag(object)
-                            .contentShape(Rectangle())
-                            .onTapGesture(count: 2) { browse(object) }
-                            .contextMenu {
-                                Button(ui("浏览数据")) { browse(object) }
-                                Button(ui("查看列结构")) { describe(object) }
-                                Button(ui("编辑数据…")) { editTable(object) }.disabled(object.isView)
-                                Divider()
-                                Button(ui("设计表…")) { openTableDesigner(for: object) }.disabled(object.isView)
-                                Button(ui("查看 DDL…")) { inspectDDL(for: object) }
-                                Button(ui("生成测试数据…")) { openDataGenerator(for: object) }.disabled(object.isView)
-                                Button(ui("生成 SELECT 查询")) {
-                                    let target = model.activeEngine == .mysql ? MySQL.qualified(object) : object.qualifiedName
-                                    model.sql = "SELECT *\nFROM \(target)\nLIMIT 100;"
-                                }
-                                Button(ui("复制对象名")) {
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(object.label, forType: .string)
-                                }
-                                Divider()
-                                Button(ui("转储 SQL 文件…")) { dumpDatabaseSQL(objects: [object], name: object.name) }
-                                if !object.isView {
-                                    Button(ui("清空表数据…"), role: .destructive) { model.tablePendingTruncate = object }
-                                    Button(ui("删除表…"), role: .destructive) { model.tablePendingDrop = object }
-                                }
-                            }
                     }
                 } header: {
-                    Label(schema, systemImage: "folder.fill")
+                    Button {
+                        if collapsedSchemas.contains(schema) { collapsedSchemas.remove(schema) }
+                        else { collapsedSchemas.insert(schema) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                                .frame(width: 10)
+                            Image(systemName: "folder.fill")
+                                .font(.system(size: 11))
+                            Text(schema)
+                                .lineLimit(1)
+                            Spacer()
+                            Text("\(schemaObjects.count)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }.listStyle(.sidebar).scrollContentBackground(.hidden)
@@ -1978,10 +2243,10 @@ struct WorkbenchView: View {
                 .controlSize(.small)
                 .help(ui("分析当前 SQL 的执行计划 (EXPLAIN)"))
                 .disabled(!model.canPerform(.run))
-            Menu {
-                Button(ui("查询历史…"), systemImage: "clock") { model.showQueryHistory = true }
-                Button(ui("SQL 代码片段…"), systemImage: "text.badge.star") { model.showSnippets = true }
-            } label: {
+            WorkbenchPopoverMenu(width: 170, items: [
+                WorkbenchPopoverItem(ui("查询历史…"), icon: "clock") { model.showQueryHistory = true },
+                WorkbenchPopoverItem(ui("SQL 代码片段…"), icon: "text.badge.star") { model.showSnippets = true }
+            ]) {
                 Label(ui("历史与片段"), systemImage: "clock")
             }
             .controlSize(.small)
@@ -2078,24 +2343,32 @@ struct WorkbenchView: View {
                 }
             }
             }
-            WorkbenchSegments(ui("结果视图"), selection: $model.resultMode, items: model.canShowRecordForm ? [.table, .chart, .record] : [.table, .chart], id: "results.mode") { ui($0.rawValue) }
-                .frame(width: model.canShowRecordForm ? (AppLanguage.english ? 202 : 182) : 112)
-                .disabled((model.result.columns.isEmpty && model.resultMode == .table) || model.gridEdit != nil || model.busy)
+            if ResultChartView.canChart(model.result) && !ExplainPlanParser.isExplainResult(model.result) && model.tableTab != .structure {
+                WorkbenchSegments(ui("结果视图"), selection: $model.resultMode, items: [.table, .chart], id: "results.mode") { ui($0.rawValue) }
+                    .frame(width: 112)
+                    .disabled(model.gridEdit != nil || model.busy)
+            }
             if let table = model.selectedTable, !table.isView, model.resultMode == .table {
                 if model.tableTab == .structure {
                     Button(ui("编辑结构"), systemImage: "square.and.pencil") { openTableDesigner(for: table) }.fixedSize().disabled(model.busy || model.gridEdit != nil)
                 } else if model.pagedTable == table {
+                    if model.canAddGridRow && model.gridEdit == nil {
+                        Button(ui("新增行"), systemImage: "plus") { model.addGridRow() }
+                            .accessibilityIdentifier("grid.insert.add")
+                            .fixedSize()
+                            .disabled(model.busy)
+                    }
                     Button(ui("编辑数据"), systemImage: "square.and.pencil") { editTable(table) }.fixedSize()
                     .disabled(model.busy || model.gridEdit != nil)
                 }
             }
-            Menu {
-                Button(ui("导出为 CSV…"), systemImage: "tablecells") { commandContext.perform(.export) }
-                Button(ui("导出为 JSON…"), systemImage: "curlybraces") { exportResult(format: .json) }
-                Button(ui("导出为 SQL INSERT…"), systemImage: "chevron.left.forwardslash.chevron.right") { exportResult(format: .sqlInsert) }
-                Button(ui("导出为 TSV…"), systemImage: "doc.text") { exportResult(format: .tsv) }
-                Button(ui("导出为 Markdown…"), systemImage: "text.alignleft") { exportResult(format: .markdown) }
-            } label: {
+            WorkbenchPopoverMenu(width: 185, items: [
+                WorkbenchPopoverItem(ui("导出为 CSV…"), icon: "tablecells") { commandContext.perform(.export) },
+                WorkbenchPopoverItem(ui("导出为 JSON…"), icon: "curlybraces") { exportResult(format: .json) },
+                WorkbenchPopoverItem(ui("导出为 SQL INSERT…"), icon: "chevron.left.forwardslash.chevron.right") { exportResult(format: .sqlInsert) },
+                WorkbenchPopoverItem(ui("导出为 TSV…"), icon: "doc.text") { exportResult(format: .tsv) },
+                WorkbenchPopoverItem(ui("导出为 Markdown…"), icon: "text.alignleft") { exportResult(format: .markdown) }
+            ]) {
                 Label(ui("导出"), systemImage: "square.and.arrow.up")
             }
             .fixedSize()
@@ -2216,16 +2489,16 @@ struct WorkbenchView: View {
                 }
             }
             Form {
-                TextField(ui("配置名称"), text: Binding(get: { model.redis.profileName ?? "" }, set: { model.redis.profileName = $0 }), prompt: Text(ui("留空则显示连接地址")))
+                WorkbenchField(ui("配置名称"), text: Binding(get: { model.redis.profileName ?? "" }, set: { model.redis.profileName = $0 }), prompt: ui("留空则显示连接地址"))
                 WorkbenchChoice(ui("连接颜色"), selection: $model.redis.profileColor, display: { HStack { if let color = model.redis.profileColor { Image(systemName: "circle.fill").foregroundStyle(color.swiftUIColor) }; Text(model.redis.profileColor?.title ?? ui("无")) } }) {
                     Text(ui("无")).tag(ConnectionColor?.none)
                     ForEach(ConnectionColor.allCases, id: \.self) { color in
                         Label(color.title, systemImage: "circle.fill").foregroundStyle(color.swiftUIColor).tag(ConnectionColor?.some(color))
                     }
                 }
-                TextField(ui("主机"), text: $model.redis.host)
-                TextField(ui("端口"), text: $model.redis.port)
-                SecureField(ui("密码（可选）"), text: $model.redis.password)
+                WorkbenchField(ui("主机"), text: $model.redis.host)
+                WorkbenchField(ui("端口"), text: $model.redis.port)
+                WorkbenchSecureField(ui("密码（可选）"), text: $model.redis.password)
                 WorkbenchChoice(ui("数据库编号"), selection: $model.redis.database, display: { Text("DB \(model.redis.database)") }) {
                     ForEach(0..<16, id: \.self) { db in Text("DB \(db)").tag(db) }
                 }
@@ -2303,7 +2576,7 @@ struct WorkbenchView: View {
                 }
             }
             Form {
-                TextField(ui("配置名称"), text: Binding(get: { model.mysql.profileName ?? "" }, set: { model.mysql.profileName = $0 }), prompt: Text(ui("留空则显示连接地址")))
+                WorkbenchField(ui("配置名称"), text: Binding(get: { model.mysql.profileName ?? "" }, set: { model.mysql.profileName = $0 }), prompt: ui("留空则显示连接地址"))
                 WorkbenchChoice(ui("连接颜色"), selection: $model.mysql.profileColor, display: { HStack { if let color = model.mysql.profileColor { Image(systemName: "circle.fill").foregroundStyle(color.swiftUIColor) }; Text(model.mysql.profileColor?.title ?? ui("无")) } }) {
                     Text(ui("无")).tag(ConnectionColor?.none)
                     ForEach(ConnectionColor.allCases, id: \.self) { color in
@@ -2381,16 +2654,18 @@ struct WorkbenchView: View {
                 }
             }.disabled(model.testingPostgres || model.busy)
             Form {
-                TextField(ui("配置名称"), text: Binding(get: { model.postgres.profileName ?? "" }, set: { model.postgres.profileName = $0 }), prompt: Text(ui("留空则显示连接地址")))
+                WorkbenchField(ui("配置名称"), text: Binding(get: { model.postgres.profileName ?? "" }, set: { model.postgres.profileName = $0 }), prompt: ui("留空则显示连接地址"))
                 LabeledContent(ui("连接分组")) {
                     TextField(ui("连接分组"), text: Binding(get: { model.postgres.profileGroup ?? "" }, set: { model.postgres.profileGroup = $0 }),
                               prompt: Text(ui("留空则未分组"))).labelsHidden()
                     if !model.postgresProfileGroups.isEmpty {
-                        Menu(ui("选择已有分组"), systemImage: "folder") {
-                            ForEach(model.postgresProfileGroups, id: \.self) { group in
-                                Button(group) { model.postgres.profileGroup = group }
-                            }
-                        }.labelStyle(.iconOnly).fixedSize()
+                        WorkbenchPopoverMenu(width: 160, showChevron: false, items: model.postgresProfileGroups.map { group in
+                            WorkbenchPopoverItem(group, icon: "folder") { model.postgres.profileGroup = group }
+                        }) {
+                            Image(systemName: "folder")
+                        }
+                        .fixedSize()
+                        .help(ui("选择已有分组"))
                     }
                 }
                 PostgresConnectionFields(settings: $model.postgres)
@@ -2412,10 +2687,11 @@ struct WorkbenchView: View {
             HStack {
                 Button(ui("测试连接"), systemImage: "checkmark.circle") { testPostgresConnection() }
                 Button(ui("保存配置"), systemImage: "square.and.arrow.down") { model.savePostgresDraft() }
-                Menu(ui("配置文件"), systemImage: "doc.badge.gearshape") {
-                    Button(ui("导入配置…"), systemImage: "square.and.arrow.down") { importConnectionProfiles() }
-                    Button(ui("导出全部配置…"), systemImage: "square.and.arrow.up") { exportConnectionProfiles() }
-                        .disabled(model.postgresProfiles.isEmpty)
+                WorkbenchPopoverMenu(width: 175, items: [
+                    WorkbenchPopoverItem(ui("导入配置…"), icon: "square.and.arrow.down") { importConnectionProfiles() },
+                    WorkbenchPopoverItem(ui("导出全部配置…"), icon: "square.and.arrow.up", disabled: model.postgresProfiles.isEmpty) { exportConnectionProfiles() }
+                ]) {
+                    Label(ui("配置文件"), systemImage: "doc.badge.gearshape")
                 }
                 if model.testingPostgres || model.busy { ProgressView().controlSize(.small) }
                 Spacer()
@@ -2533,11 +2809,11 @@ struct WorkbenchView: View {
             Text(model.dataSourceTable.map { (AppLanguage.english ? "Source: \($0.label). Writes only after review and confirmation." : "源表：\($0.label)。预览和确认后才写入目标。") } ?? ui("当前连接是源。下方目标连接只用于读取结构。"))
                 .foregroundStyle(.secondary)
             Form {
-                if model.dataSourceTable == nil { TextField(ui("源数据库 (Schema)"), text: $model.sourceSchema) }
+                if model.dataSourceTable == nil { WorkbenchField(ui("源数据库 (Schema)"), text: $model.sourceSchema) }
                 Divider()
                 MySQLConnectionFields(settings: $model.compareMySQLTarget)
-                TextField(ui("目标数据库 (Schema)"), text: $model.targetSchema)
-                if model.dataSourceTable != nil { TextField(ui("目标表"), text: $model.dataTargetTable) }
+                WorkbenchField(ui("目标数据库 (Schema)"), text: $model.targetSchema)
+                if model.dataSourceTable != nil { WorkbenchField(ui("目标表"), text: $model.dataTargetTable) }
             }
             HStack {
                 Spacer()
@@ -2577,11 +2853,11 @@ struct WorkbenchView: View {
             Text(model.dataSourceTable.map { (AppLanguage.english ? "Source: \($0.label). Writes only after review and confirmation." : "源表：\($0.label)。预览和确认后才写入目标。") } ?? ui("当前连接是源。下方目标连接只用于读取结构。"))
                 .foregroundStyle(.secondary)
             Form {
-                if model.dataSourceTable == nil { TextField(ui("源 Schema"), text: $model.sourceSchema) }
+                if model.dataSourceTable == nil { WorkbenchField(ui("源 Schema"), text: $model.sourceSchema) }
                 Divider()
                 PostgresConnectionFields(settings: $model.compareTarget)
-                TextField(ui("目标 Schema"), text: $model.targetSchema)
-                if model.dataSourceTable != nil { TextField(ui("目标表"), text: $model.dataTargetTable) }
+                WorkbenchField(ui("目标 Schema"), text: $model.targetSchema)
+                if model.dataSourceTable != nil { WorkbenchField(ui("目标表"), text: $model.dataTargetTable) }
             }
             HStack {
                 Spacer()
@@ -2645,7 +2921,9 @@ struct WorkbenchView: View {
 
     @ViewBuilder private var resultContent: some View {
         let result = model.result
-        if model.resultMode == .chart {
+        if ExplainPlanParser.isExplainResult(result) {
+            ExplainPlanView(result: result)
+        } else if model.resultMode == .chart && ResultChartView.canChart(result) {
             ResultChartView(result: result, chartKind: $model.chartKind)
         } else if model.connectionLabel == nil && result.columns.isEmpty {
             VStack(spacing: 18) {
@@ -2682,12 +2960,6 @@ struct WorkbenchView: View {
                                 save: { Task { await model.saveGridEdit() } }, discard: model.discardGridEdit)
                         .disabled(model.busy)
                     Divider()
-                } else if model.canAddGridRow {
-                    HStack {
-                        Image(systemName: "plus.square").foregroundStyle(.secondary).accessibilityHidden(true)
-                        WorkbenchActionButton(id: "grid.insert.add", title: ui("新增行"), enabled: !model.busy, action: model.addGridRow)
-                        Spacer()
-                    }.padding(.horizontal, 8)
                 }
                 GeometryReader { viewport in
                 let widths = fittedWidths(result.columns, viewport.size.width)
@@ -2711,7 +2983,7 @@ struct WorkbenchView: View {
                         }
                     }
                 }
-                .id("result-scroll-\(model.resultPage)-\(model.resultFilter)")
+                .id("result-scroll-\(model.resultGeneration)-\(model.resultPage)-\(model.resultFilter)")
                 .onChange(of: model.resultFilter) { _, _ in
                     model.resultPage = 0
                 }
@@ -2806,13 +3078,31 @@ struct WorkbenchView: View {
     }
 
     private func resultHeader(_ columns: [String], widths: [CGFloat]) -> some View {
-        HStack(spacing: 0) {
+        let hasAnyComment = columns.contains { model.resultColumnComments[$0.lowercased()] != nil }
+        let headerHeight: CGFloat = hasAnyComment ? 40 : 30
+        return HStack(spacing: 0) {
             ForEach(columns.indices, id: \.self) { index in
                 let column = columns[index]
+                let comment = model.resultColumnComments[column.lowercased()]
                 let priority = model.tableSort.firstIndex { $0.column == column }
                 let sort = priority.map { model.tableSort[$0] }
                 HStack(spacing: 4) {
-                    Text(column).lineLimit(1).help(column)
+                    if let comment {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(comment)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text(column)
+                                .font(.system(size: 10, design: .monospaced))
+                                .fontWeight(.regular)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .help("\(comment)\n\(column)")
+                    } else {
+                        Text(column).lineLimit(1).help(column)
+                    }
                     Spacer(minLength: 0)
                     if serverTableFilter {
                         let direction = sort.map { $0.ascending ? ui("当前升序，改为降序") : ui("当前降序，改为升序") } ?? ui("升序")
@@ -2827,10 +3117,10 @@ struct WorkbenchView: View {
                             perform { try await model.toggleTableSort(column, adding: adding) }
                         }
                     }
-                }.padding(.horizontal, 9).frame(width: widths[index], height: 30, alignment: .leading)
+                }.padding(.horizontal, 9).frame(width: widths[index], height: headerHeight, alignment: .leading)
                 Rectangle()
                     .fill(Color.secondary.opacity(0.25))
-                    .frame(width: 1, height: 30).frame(width: 4)
+                    .frame(width: 1, height: headerHeight).frame(width: 4)
                     .contentShape(Rectangle())
                     .gesture(
                         DragGesture(minimumDistance: 1)
@@ -2854,7 +3144,8 @@ struct WorkbenchView: View {
                 HStack(spacing: 4) {
                     if draft.active == cell && column.insertable {
                         GridCellInput(value: Binding(get: { model.gridEdit?.value(at: cell) ?? "" }, set: { model.setGridValue($0, in: cell) }),
-                                      columnName: column.name, saving: draft.saving || model.busy, placeholder: label)
+                                      columnName: column.name, saving: draft.saving || model.busy, placeholder: label,
+                                      onTab: { model.moveGridEditColumn(delta: $0) })
                     } else {
                         Text(label).lineLimit(1).foregroundStyle(value == nil ? Color.secondary : Color.primary)
                         Spacer(minLength: 0)
@@ -2883,15 +3174,28 @@ struct WorkbenchView: View {
                 let cell = model.gridCell(row: row, column: index)
                 let changed = cell.map { model.gridEdit?.isChanged($0) == true } ?? false
                 let displayed = changed ? cell.flatMap { model.gridEdit?.value(at: $0) } : cells[index]
+                let isSelectedCell = model.selectedResultCell == .init(row: row, column: index)
+                let isEditingCell = cell != nil && model.gridEdit?.active == cell
                 HStack(spacing: 4) {
                     if let cell, let draft = model.gridEdit, draft.active == cell {
                         GridCellInput(value: Binding(get: { model.gridEdit?.value(at: cell) ?? "" }, set: { model.setGridValue($0, in: cell) }),
-                                      columnName: model.result.columns[index], saving: draft.saving || model.busy)
+                                      columnName: model.result.columns[index], saving: draft.saving || model.busy,
+                                      onTab: { model.moveGridEditColumn(delta: $0) })
                     } else {
-                        Text(displayed ?? "NULL").lineLimit(1)
-                            .foregroundStyle(displayed == nil ? Color.secondary : Color.primary)
-                            .textSelection(.enabled)
-                            .help(displayed ?? "NULL")
+                        if let textVal = displayed {
+                            Text(textVal).lineLimit(1)
+                                .foregroundStyle(Color.primary)
+                                .textSelection(.enabled)
+                                .help(textVal)
+                        } else {
+                            Text("NULL")
+                                .font(.system(.caption, design: .monospaced).italic())
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+                                .help("NULL")
+                        }
                         Spacer(minLength: 0)
                         if serverTableFilter, model.gridEditableColumns.contains(model.result.columns[index]) {
                             WorkbenchActionButton(id: "grid.edit.\(row).\(index)", title: (AppLanguage.english ? "Edit \(model.result.columns[index])" : "编辑 \(model.result.columns[index])"), icon: "pencil", enabled: !model.busy && model.gridEdit?.saving != true) {
@@ -2900,8 +3204,20 @@ struct WorkbenchView: View {
                         }
                     }
                 }.padding(.horizontal, 9).frame(width: widths[index], height: 30, alignment: .leading)
-                    .background(changed ? Color.accentColor.opacity(0.12) : Color.clear)
+                    .background(isEditingCell ? Color.primary.opacity(0.06) : (changed ? Color.accentColor.opacity(0.10) : (isSelectedCell ? Color.primary.opacity(0.045) : Color.clear)))
+                    .overlay(
+                        Rectangle()
+                            .stroke(isEditingCell ? Color.primary.opacity(0.22) : (isSelectedCell ? Color.primary.opacity(0.16) : Color.clear), lineWidth: 1)
+                    )
                     .contentShape(Rectangle())
+                    .onTapGesture {
+                        model.selectedResultCell = .init(row: row, column: index)
+                    }
+                    .onCopyCommand {
+                        let copyValue = displayed ?? "NULL"
+                        model.status = ui("已复制单元格值")
+                        return [NSItemProvider(object: copyValue as NSString)]
+                    }
                     .highPriorityGesture(TapGesture(count: 2).onEnded {
                         if serverTableFilter && model.gridEdit?.active != cell {
                             Task { await model.beginGridEdit(row: row, column: index) }
@@ -3163,6 +3479,7 @@ struct WorkbenchView: View {
 
     private func describe(_ table: DatabaseObject) {
         perform {
+            model.resultColumnComments = [:]
             model.result = try await model.session.describe(table)
             model.selectedTable = table
             model.tableTab = .structure
@@ -3216,6 +3533,7 @@ struct WorkbenchView: View {
                 let batch = try await model.session.runQueryBatch(query)
                 let durationMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
                 model.lastDurationMs = durationMs
+                model.resultColumnComments = await model.fetchColumnComments(forSQL: query)
                 model.showQueryBatch(batch)
                 QueryHistoryStore.shared.record(sql: query, connection: connName, engine: engineName, durationMs: durationMs,
                                                 rowCount: batch.results.first?.rows.count ?? Int(batch.summary.changes), succeeded: true)
@@ -3275,11 +3593,11 @@ private struct PostgresConnectionFields: View {
     @Binding var settings: PostgresSettings
 
     var body: some View {
-        TextField(ui("主机"), text: $settings.host)
-        TextField(ui("端口"), text: $settings.port)
-        TextField(ui("数据库"), text: $settings.database)
-        TextField(ui("用户名"), text: $settings.user)
-        SecureField(ui("密码"), text: $settings.password)
+        WorkbenchField(ui("主机"), text: $settings.host)
+        WorkbenchField(ui("端口"), text: $settings.port)
+        WorkbenchField(ui("数据库"), text: $settings.database)
+        WorkbenchField(ui("用户名"), text: $settings.user)
+        WorkbenchSecureField(ui("密码"), text: $settings.password)
         WorkbenchChoice("TLS", selection: $settings.sslMode, display: { Text(PostgresSettings.sslModeTitle(settings.sslMode)) }) {
             Text(ui("优先加密（不支持则明文）")).tag("prefer")
             Text(ui("不加密")).tag("disable")
@@ -3293,11 +3611,11 @@ private struct PostgresConnectionFields: View {
 private struct MySQLConnectionFields: View {
     @Binding var settings: MySQLSettings
     var body: some View {
-        TextField(ui("主机"), text: $settings.host)
-        TextField(ui("端口"), text: $settings.port)
-        TextField(ui("数据库"), text: $settings.database)
-        TextField(ui("用户名"), text: $settings.user)
-        SecureField(ui("密码"), text: $settings.password)
+        WorkbenchField(ui("主机"), text: $settings.host)
+        WorkbenchField(ui("端口"), text: $settings.port)
+        WorkbenchField(ui("数据库"), text: $settings.database)
+        WorkbenchField(ui("用户名"), text: $settings.user)
+        WorkbenchSecureField(ui("密码"), text: $settings.password)
     }
 }
 
@@ -3306,10 +3624,10 @@ private struct SSHTunnelFields: View {
     var body: some View {
         Toggle(ui("使用 SSH 隧道"), isOn: $tunnel.enabled)
         if tunnel.enabled {
-            TextField(ui("SSH 主机"), text: $tunnel.host, prompt: Text("bastion.example.com"))
-            TextField(ui("SSH 端口"), text: $tunnel.port)
-            TextField(ui("SSH 用户名"), text: $tunnel.user)
-            TextField(ui("私钥路径（可选）"), text: $tunnel.identityFile, prompt: Text("~/.ssh/id_ed25519"))
+            WorkbenchField(ui("SSH 主机"), text: $tunnel.host, prompt: "bastion.example.com")
+            WorkbenchField(ui("SSH 端口"), text: $tunnel.port)
+            WorkbenchField(ui("SSH 用户名"), text: $tunnel.user)
+            WorkbenchField(ui("私钥路径（可选）"), text: $tunnel.identityFile, prompt: "~/.ssh/id_ed25519")
         }
     }
 }

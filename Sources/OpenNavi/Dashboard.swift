@@ -83,6 +83,7 @@ final class DashboardState: ObservableObject {
     @Published var selectedID: UUID?
     @Published var editing: DashboardCard?
     @Published var results: [UUID: QueryResult] = [:]
+    @Published var cardErrors: [UUID: String] = [:]
     @Published var message = ""
 
     var selected: Dashboard? { dashboards.first { $0.id == selectedID } }
@@ -226,13 +227,13 @@ struct DashboardView: View {
             HStack {
                 Label(card.title, systemImage: card.kind.symbol).font(.headline)
                 Spacer()
-                Menu {
-                    Button(ui("复制图表"), systemImage: "doc.on.doc") { model.arrange(card, offset: 0) }
-                    Button(ui("前移"), systemImage: "arrow.left") { model.arrange(card, offset: -1) }
-                        .disabled(model.selected?.cards.first?.id == card.id)
-                    Button(ui("后移"), systemImage: "arrow.right") { model.arrange(card, offset: 1) }
-                        .disabled(model.selected?.cards.last?.id == card.id)
-                } label: { Label(ui("图表操作"), systemImage: "ellipsis.circle") }.labelStyle(.iconOnly).fixedSize()
+                WorkbenchPopoverMenu(width: 145, showChevron: false, items: [
+                    WorkbenchPopoverItem(ui("复制图表"), icon: "doc.on.doc") { model.arrange(card, offset: 0) },
+                    WorkbenchPopoverItem(ui("前移"), icon: "arrow.left", disabled: model.selected?.cards.first?.id == card.id) { model.arrange(card, offset: -1) },
+                    WorkbenchPopoverItem(ui("后移"), icon: "arrow.right", disabled: model.selected?.cards.last?.id == card.id) { model.arrange(card, offset: 1) }
+                ]) {
+                    Image(systemName: "ellipsis.circle")
+                }.fixedSize()
                 Button(ui("配置"), systemImage: "slider.horizontal.3") { model.editing = card }.labelStyle(.iconOnly)
                 Button(ui("刷新"), systemImage: "arrow.clockwise") { refresh(card) }.labelStyle(.iconOnly)
             }
@@ -246,6 +247,21 @@ struct DashboardView: View {
                     ChartPoint(id: index, category: point.category, value: point.value)
                 }, chartKind: card.kind.chart)
                 .frame(height: 230)
+            } else if let err = model.cardErrors[card.id] {
+                VStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.title2)
+                        .foregroundStyle(.orange)
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .padding(.horizontal, 12)
+                    Button(ui("重新配置数据源")) { model.editing = card }
+                        .controlSize(.small)
+                }
+                .frame(maxWidth: .infinity, minHeight: 230, maxHeight: 230)
             } else { ContentUnavailableView(ui("暂无图表数据"), systemImage: "chart.bar.xaxis").frame(height: 230) }
             Text("\(card.aggregateLabel) · \(card.filter.isEmpty ? ui("无筛选") : card.filter)")
                 .font(.caption).foregroundStyle(.secondary)
@@ -253,7 +269,37 @@ struct DashboardView: View {
             .overlay(RoundedRectangle(cornerRadius: WorkbenchPalette.radius).stroke(.quaternary))
     }
 
-    private func refresh(_ card: DashboardCard) { Task { @MainActor in do { model.message = ""; model.results[card.id] = try await run(card.sql) } catch { model.message = error.localizedDescription } } }
+    private func refresh(_ card: DashboardCard) {
+        if let src = card.source {
+            let exists = objects.contains { obj in
+                (obj.schema ?? "") == (src.schema ?? "") && obj.name == src.table
+            }
+            if !exists {
+                let targetName = [src.schema, src.table].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: ".")
+                model.results[card.id] = nil
+                model.cardErrors[card.id] = AppLanguage.english
+                    ? "Table “\(targetName)” does not exist in the current database. Reconfigure this chart’s data source."
+                    : "当前数据库中不存在表「\(targetName)」（可能已切换数据库），请点击下方重新选择数据源表。"
+                return
+            }
+        }
+        Task { @MainActor in
+            do {
+                model.message = ""
+                model.cardErrors[card.id] = nil
+                model.results[card.id] = try await run(card.sql)
+            } catch {
+                let raw = error.localizedDescription
+                if raw.localizedCaseInsensitiveContains("does not exist") || raw.localizedCaseInsensitiveContains("no such table") {
+                    model.cardErrors[card.id] = AppLanguage.english
+                        ? "Referenced table not found in this database. Click Reconfigure to pick a table."
+                        : "该图表引用的表在当前数据库中不存在（可能是之前在其他库保存的仪表板），请重新配置数据源。"
+                } else {
+                    model.cardErrors[card.id] = raw
+                }
+            }
+        }
+    }
     private func refresh(_ dashboard: Dashboard) { dashboard.cards.forEach(refresh) }
 }
 

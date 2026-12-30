@@ -331,7 +331,7 @@ private struct BatchJobEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            TextField(ui("作业名称"), text: $job.name).textFieldStyle(.roundedBorder)
+            TextField(ui("作业名称"), text: $job.name)
             Text((AppLanguage.english ? "Linked connection: \(job.destination.title)" : "绑定连接：\(job.destination.title)")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             Toggle(ui("某一步失败后停止（取消则继续后续步骤）"), isOn: $job.stopOnError)
             Divider()
@@ -344,14 +344,14 @@ private struct BatchJobEditor: View {
                         }
                     }
                     HStack(spacing: 8) {
-                        Menu(ui("添加步骤"), systemImage: "plus") {
-                            ForEach(BatchStep.Kind.allCases, id: \.self) { kind in
-                                Button(ui(kind.rawValue)) {
-                                    let step = BatchStep(kind: kind, schema: job.destination.engine == .sqlite ? "main" : "public")
-                                    job.steps.append(step)
-                                    selectedStep = step.id
-                                }
+                        WorkbenchPopoverMenu(width: 185, items: BatchStep.Kind.allCases.map { kind in
+                            WorkbenchPopoverItem(ui(kind.rawValue)) {
+                                let step = BatchStep(kind: kind, schema: job.destination.engine == .sqlite ? "main" : "public")
+                                job.steps.append(step)
+                                selectedStep = step.id
                             }
+                        }) {
+                            Label(ui("添加步骤"), systemImage: "plus")
                         }
                         Button(ui("上移"), systemImage: "chevron.up") { move(-1) }.labelStyle(.iconOnly).disabled(index.map { $0 == 0 } ?? true)
                         Button(ui("下移"), systemImage: "chevron.down") { move(1) }.labelStyle(.iconOnly).disabled(index.map { $0 == job.steps.count - 1 } ?? true)
@@ -408,7 +408,7 @@ private struct BatchStepEditor: View {
             }
             if step.kind == .exportCSV { Toggle(ui("原子替换已有文件"), isOn: $step.replaceFile) }
             Spacer(minLength: 0)
-        }.textFieldStyle(.roundedBorder).padding(12)
+        }.padding(12)
     }
 
     private func chooseFile() {

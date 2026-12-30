@@ -3,6 +3,8 @@ import SwiftUI
 
 final class LineNumberTextView: NSTextView {
     static let gutterWidth: CGFloat = 40
+    private let editorUndoManager = UndoManager()
+    override var undoManager: UndoManager? { editorUndoManager }
     var errorLine: Int? {
         didSet {
             if oldValue != errorLine { needsDisplay = true }
@@ -242,6 +244,47 @@ final class LineNumberTextView: NSTextView {
             if next <= index || next >= text.length { break }
             index = next
         }
+
+        // Draw trailing empty line number when text ends with a newline
+        if text.length > 0 {
+            let lastChar = text.character(at: text.length - 1)
+            if lastChar == 10 || lastChar == 13 {
+                let extraRect = layoutManager.extraLineFragmentRect
+                if extraRect.height > 0 {
+                    let isErr = (errorLine == lineNumber)
+                    if isErr {
+                        NSColor.systemRed.withAlphaComponent(0.08).setFill()
+                        NSRect(x: Self.gutterWidth, y: origin.y + extraRect.minY, width: max(0, bounds.width - Self.gutterWidth), height: extraRect.height).fill()
+                        NSColor.systemRed.setFill()
+                        let dotY = origin.y + extraRect.minY + (extraRect.height - 5) / 2
+                        NSBezierPath(ovalIn: NSRect(x: 6, y: dotY, width: 5, height: 5)).fill()
+                    }
+                    let label = "\(lineNumber)" as NSString
+                    let attrs = isErr ? errorAttrs : normalAttrs
+                    let size = label.size(withAttributes: attrs)
+                    let y = origin.y + extraRect.minY + (extraRect.height - size.height) / 2
+                    label.draw(at: NSPoint(x: Self.gutterWidth - size.width - 10, y: y), withAttributes: attrs)
+                }
+            }
+        }
+    }
+
+    func jumpToLine(_ targetLine: Int) {
+        guard targetLine >= 1 else { return }
+        let ns = string as NSString
+        var currentLine = 1
+        var offset = 0
+        while currentLine < targetLine && offset < ns.length {
+            let range = ns.lineRange(for: NSRange(location: offset, length: 0))
+            let next = NSMaxRange(range)
+            if next <= offset { break }
+            offset = next
+            currentLine += 1
+        }
+        let targetRange = NSRange(location: min(offset, ns.length), length: 0)
+        window?.makeFirstResponder(self)
+        setSelectedRange(targetRange)
+        scrollRangeToVisible(targetRange)
     }
 
     override var textContainerOrigin: NSPoint {
@@ -519,9 +562,11 @@ private final class SQLCompletionPopup: NSObject, NSTableViewDataSource, NSTable
 struct SQLEditor: NSViewRepresentable {
     @Binding var text: String
     @Binding var selection: NSRange
+    let tabID: String
     let postgres: Bool
     let completionCatalog: SQLCompletionCatalog
     let syntaxErrorLine: Int?
+    let jumpToLineRequest: (id: Int, line: Int)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -595,6 +640,7 @@ struct SQLEditor: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let dialectChanged = context.coordinator.parent.postgres != postgres
+        let tabChanged = context.coordinator.parent.tabID != tabID
         context.coordinator.parent = self
         if let editorScroll = scroll as? SQLEditorScrollView {
             editorScroll.syncDocumentSize()
@@ -603,13 +649,31 @@ struct SQLEditor: NSViewRepresentable {
             editor.errorLine = syntaxErrorLine
             if !context.coordinator.isUpdatingFromEditor, !editor.hasMarkedText(), editor.string != text {
                 context.coordinator.hideCompletion()
-                editor.string = text
-                applyBaseAttributes(to: editor)
-                editor.undoManager?.removeAllActions()
+                if tabChanged {
+                    editor.string = text
+                    applyBaseAttributes(to: editor)
+                    editor.undoManager?.removeAllActions()
+                } else {
+                    let fullRange = NSRange(location: 0, length: (editor.string as NSString).length)
+                    context.coordinator.isUpdatingFromEditor = true
+                    if editor.shouldChangeText(in: fullRange, replacementString: text) {
+                        editor.replaceCharacters(in: fullRange, with: text)
+                        applyBaseAttributes(to: editor)
+                        editor.didChangeText()
+                    } else {
+                        editor.string = text
+                        applyBaseAttributes(to: editor)
+                    }
+                    context.coordinator.isUpdatingFromEditor = false
+                }
                 context.coordinator.highlight(editor)
                 editor.needsDisplay = true
             } else if dialectChanged {
                 context.coordinator.highlight(editor)
+            }
+            if let jump = jumpToLineRequest, jump.id != context.coordinator.lastJumpID {
+                context.coordinator.lastJumpID = jump.id
+                editor.jumpToLine(jump.line)
             }
         }
     }
@@ -617,6 +681,7 @@ struct SQLEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: SQLEditor
         var isUpdatingFromEditor = false
+        var lastJumpID = 0
         private weak var editor: NSTextView?
         private var tokens: [SQLSyntax.Token] = []
         private var paintedRange = NSRange(location: 0, length: 0)

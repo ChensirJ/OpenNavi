@@ -78,7 +78,7 @@ private struct FilterGroupEditor: View {
                         ForEach(Postgres.ColumnFilter.Condition.Comparison.allCases, id: \.self) { Text(ui($0.rawValue)).tag($0) }
                     }.labelsHidden().frame(width: AppLanguage.english ? 138 : 110)
                     if condition.comparison.needsValue {
-                        TextField(ui("值"), text: $condition.value).textFieldStyle(.roundedBorder)
+                        TextField(ui("值"), text: $condition.value)
                     } else {
                         Text(ui("无需输入值")).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                     }

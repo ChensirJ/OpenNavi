@@ -1,5 +1,23 @@
 import Foundation
 
+final class QueryCanceller: @unchecked Sendable {
+    private let lock = NSLock()
+    private var action: (() -> Void)?
+
+    func set(_ newAction: (() -> Void)?) {
+        lock.lock()
+        action = newAction
+        lock.unlock()
+    }
+
+    func cancel() {
+        lock.lock()
+        let fn = action
+        lock.unlock()
+        fn?()
+    }
+}
+
 actor Session {
     private enum Connection {
         case sqlite(Database)
@@ -10,6 +28,22 @@ actor Session {
     private var pendingSync: (plan: SyncPlan, target: Connection)?
     private var batchSource: BatchSource?
     private let validator = SQLValidator()
+    nonisolated let canceller = QueryCanceller()
+
+    nonisolated func cancelActiveQuery() {
+        let canceller = self.canceller
+        DispatchQueue.global(qos: .userInitiated).async {
+            canceller.cancel()
+        }
+    }
+
+    private func updateCanceller() {
+        switch connection {
+        case .postgres(let db): canceller.set { db.cancelActiveQuery() }
+        case .mysql(let db): canceller.set { db.cancelActiveQuery() }
+        case .sqlite, nil: canceller.set(nil)
+        }
+    }
 
     private enum BatchSource {
         case sqlite(URL), postgres(PostgresSettings), mysql(MySQLSettings)
@@ -45,6 +79,7 @@ actor Session {
         let database = try Database(url: url, create: create)
         let objects = try database.objects()
         connection = .sqlite(database)
+        updateCanceller()
         batchSource = .sqlite(url.standardizedFileURL.resolvingSymlinksInPath())
         await validator.reset()
         return objects
@@ -54,6 +89,7 @@ actor Session {
         let database = try Postgres(settings: settings)
         let objects = try database.objects()
         connection = .postgres(database)
+        updateCanceller()
         batchSource = .postgres(settings)
         await validator.reset()
         return objects
@@ -63,6 +99,7 @@ actor Session {
         let database = try MySQL(settings: settings)
         let objects = try database.objects()
         connection = .mysql(database)
+        updateCanceller()
         batchSource = .mysql(settings)
         await validator.reset()
         return objects
@@ -79,9 +116,35 @@ actor Session {
 
     func disconnect() async {
         connection = nil
+        updateCanceller()
         pendingSync = nil
         batchSource = nil
         await validator.reset()
+    }
+
+    func listDatabases() -> [String] {
+        (try? withReconnect {
+            switch connection {
+            case .postgres(let db): return try db.listDatabases()
+            case .mysql(let db): return try db.listDatabases()
+            case .sqlite, nil: return []
+            }
+        }) ?? []
+    }
+
+    func switchDatabase(_ databaseName: String) async throws -> (objects: [DatabaseObject], label: String) {
+        switch batchSource {
+        case .postgres(var settings):
+            settings.database = databaseName
+            let objects = try await open(settings)
+            return (objects, settings.label)
+        case .mysql(var settings):
+            settings.database = databaseName
+            let objects = try await open(settings)
+            return (objects, settings.label)
+        case .sqlite, nil:
+            throw DatabaseError(message: ui("当前引擎不支持切换数据库。"))
+        }
     }
 
     func matchesAutomationConnection(_ settings: PostgresSettings) -> Bool {
@@ -114,6 +177,7 @@ actor Session {
         case .postgres(let settings): connection = .postgres(try Postgres(settings: settings))
         case .mysql(let settings): connection = .mysql(try MySQL(settings: settings))
         }
+        updateCanceller()
     }
 
     private func isDisconnectError(_ error: Error) -> Bool {
@@ -172,16 +236,18 @@ actor Session {
     }
 
     func gridEditSnapshot(_ table: DatabaseObject, names: [String], row: [String?], column: Int) throws -> TableSnapshot {
-        if case .mysql(let db) = connection {
-            let fields = try db.editColumns(table)
-            guard fields.map(\.name) == names, row.count == fields.count, fields.indices.contains(column),
-                  fields[column].editable, fields.contains(where: \.primary) else {
-                throw DatabaseError(message: ui("列定义已变化，请刷新表。"))
+        try withReconnect {
+            if case .mysql(let db) = connection {
+                let fields = try db.editColumns(table)
+                guard fields.map(\.name) == names, row.count == fields.count, fields.indices.contains(column),
+                      fields[column].editable, fields.contains(where: \.primary) else {
+                    throw DatabaseError(message: ui("列定义已变化，请刷新表。"))
+                }
+                return TableSnapshot(object: table, columns: fields, rows: [row], sqliteTokens: nil, truncated: false)
             }
-            return TableSnapshot(object: table, columns: fields, rows: [row], sqliteTokens: nil, truncated: false)
+            guard case .postgres(let database) = connection else { throw DatabaseError(message: ui("请先连接 PostgreSQL。")) }
+            return try database.gridEditSnapshot(table, names: names, row: row, column: column)
         }
-        guard case .postgres(let database) = connection else { throw DatabaseError(message: ui("请先连接 PostgreSQL。")) }
-        return try database.gridEditSnapshot(table, names: names, row: row, column: column)
     }
 
     func saveGridBatch(_ draft: GridEditDraft) throws -> Int {
@@ -453,19 +519,19 @@ actor Session {
         }) ?? []
     }
 
-    func completionWords(for objects: [DatabaseObject]) -> [String] {
-        var words = Set(objects.map(\.name))
-        for object in objects.prefix(30) {
-            let cols: [String]?
+    func columnComments(for object: DatabaseObject) -> [String: String] {
+        (try? withReconnect {
             switch connection {
-            case .sqlite(let db): cols = try? db.columnNames(for: object)
-            case .postgres(let db): cols = try? db.columnNames(for: object)
-            case .mysql(let db): cols = try? db.columnNames(for: object)
-            case nil: cols = nil
+            case .postgres(let db): return try db.columnComments(for: object)
+            case .mysql(let db): return try db.columnComments(for: object)
+            case .sqlite, nil: return [:]
             }
-            if let cols { words.formUnion(cols) }
-        }
-        return words.sorted()
+        }) ?? [:]
+    }
+
+    func completionWords(for objects: [DatabaseObject]) -> [String] {
+        // Table columns are loaded on-demand per referenced table in SQL editor to keep connection instant.
+        Array(Set(objects.map(\.name))).sorted()
     }
 
     func extraObjects() -> [ExtraDatabaseObject] {

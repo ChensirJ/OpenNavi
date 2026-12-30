@@ -230,10 +230,8 @@ struct DataGeneratorView: View {
                                         }
                                     }.labelsHidden().frame(width: 185)
                                     TextField(ui("规则参数"), text: $cfg.parameter)
-                                        .textFieldStyle(.roundedBorder)
                                         .disabled(cfg.rule == .skip || cfg.rule == .uuid || cfg.rule == .randomName)
                                     TextField("0", value: $cfg.nullPercent, format: .number)
-                                        .textFieldStyle(.roundedBorder)
                                         .frame(width: 65)
                                         .disabled(cfg.rule == .skip)
                                 }

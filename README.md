@@ -19,7 +19,7 @@ OpenNavi is built with SwiftUI and AppKit. Run a query, inspect a value, edit a 
 
 ## Quick start
 
-[Download the OpenNavi 1.0.8 installer and checksum](https://github.com/ChensirJ/OpenNavi/releases/tag/v1.0.8) for Apple Silicon on macOS 14+. This package is not Developer ID signed or notarized, so macOS may block installation.
+[Download the OpenNavi 1.0.30 installer and checksum](https://github.com/ChensirJ/OpenNavi/releases/tag/v1.0.30) for Apple Silicon on macOS 14+. This package is not Developer ID signed or notarized, so macOS may block installation.
 
 Install full Xcode and Homebrew. The following builds a local app from source. The repository does not ship an Apple-notarized installer.
 
@@ -60,15 +60,20 @@ Select **Chart**, set **Category** to `month` and **Measure** to `sales`. June s
 | MySQL | Connect to a MySQL 8.x server | Multiple results, InnoDB editing and sync, users and processes |
 | Redis | Open the Redis workbench | Key browser, TTL, collection editors and RESP2 CLI |
 
-- **Reconnect:** double-click a saved connection in the sidebar. Name and color profiles to distinguish production, staging and development. PostgreSQL profiles also support groups and JSON import/export without passwords.
-- **Credentials:** passwords can be saved separately in macOS Keychain. PostgreSQL defaults to certificate and hostname verification. For SSH forwarding, supply the SSH host, user, port and optional private-key path.
-- **Find an object:** search the sidebar and switch between tables/views, routines, triggers, indexes and sequences where supported. Use the context menu to inspect DDL, copy a name or generate a SELECT statement.
+- **Reconnect & switch databases:** double-click a saved connection in the sidebar (passwords default to macOS Keychain; hover to quick-delete). Click the top-right connection capsule to switch databases on the same PostgreSQL or MySQL server.
+- **TLS, keepalive & auto-reconnect:** PostgreSQL supports `prefer` (default), `disable` (LAN servers without SSL), `require`, `verify-ca`, and `verify-full`, with TCP keepalives (30s idle) and silent auto-reconnect on idle drops, plus PostgreSQL 12+ compatibility. MySQL honors connect timeouts and SSL modes.
+- **Objects & comments:** collapse/expand schemas in the sidebar, search by table name or table comment, and inspect views, functions, triggers, indexes and sequences. Right-click to view DDL, copy names or generate SELECT statements.
 
 ## SQL
 
 Click **+** in the tab bar to open a separate session in the current database. Transactions stay in their original tab. If you are disconnected, the new tab starts disconnected too.
 
-Run the selected text, or the entire editor if nothing is selected. Query tabs keep separate drafts and results. Use line numbers, syntax highlighting, completion, find/replace, formatting and **Explain** to inspect execution plans. Open an existing SQL file from **Tools**.
+Run the selected text, or the entire editor if nothing is selected; click **Stop Query** on the busy overlay to cancel long-running queries (`PQcancel` on PostgreSQL / `KILL QUERY` on MySQL). Query tabs keep separate drafts, completion caches and results.
+
+- **Live SQL autocomplete:** context-aware floating popup as you type (tables with comments after `FROM`/`JOIN`, schema/alias dot completion, on-demand column loading for large databases; `↑`/`↓`/`Tab`/`Enter`/`Esc`, or `Control+Space` to trigger manually).
+- **Syntax hints & error-line jump:** highlights the error line in the gutter, shows actionable syntax hints in the bottom bar, and jumps straight to the error line on click.
+- **Visual EXPLAIN plan:** **Explain** renders an interactive card tree showing scan health (full scan warnings vs. index scans), relative cost bars, plain-language explanations and a raw-text toggle.
+- **Undo & editor shortcuts:** dedicated per-editor undo stack (`⌘Z`/`⇧⌘Z`, including Format SQL), `⌘/` line comments, `⌘D` duplicate line/selection, `⌘]`/`⌘[` indent/outdent and `⌘F` find/replace. Open SQL files from **Tools**.
 
 **History & Snippets** keeps up to 300 history entries with SQL, connection, duration, status and row count. Search by SQL or connection, filter failures, copy or reload a query, delete an entry or clear the history. Built-in templates cover pagination, grouping, joins, CTEs, window functions and transactions. Save your own snippets or hide and restore built-ins.
 
@@ -169,8 +174,14 @@ ZRANGE popular 0 2 WITHSCORES
 
 | Shortcut | Action |
 | --- | --- |
-| ⌘ Return | Run selection or editor |
-| ⌘ F / ⌘ ⌥ F | Find / replace |
+| ⌘ Return | Run selection or editor SQL |
+| ⌘ Z / ⌘ ⇧ Z | Undo / Redo (including Format SQL) |
+| ⌘ / | Toggle line comments (`-- `) |
+| ⌘ D | Duplicate current line or selection |
+| ⌘ ] / ⌘ [ | Indent / Outdent lines |
+| Control + Space / ⌥ Esc | Trigger SQL autocomplete |
+| ⌘ F / ⌘ ⌥ F / ⌘ G | Find / Replace / Next match |
+| Tab / ⇧ Tab (grid edit) | Move to next / previous editable column |
 | ⌘ O | Manage SQLite files |
 | ⌘ ⌥ L / ⌘ ⌥ D | Connections / disconnect |
 | ⌘ ⇧ ] | Next query tab |

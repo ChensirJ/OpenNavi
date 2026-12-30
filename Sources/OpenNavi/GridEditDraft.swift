@@ -139,13 +139,23 @@ struct GridCellInput: View {
     let columnName: String
     let saving: Bool
     var placeholder = "NULL"
+    var onTab: ((Int) -> Void)? = nil
     @FocusState private var focused: Bool
 
     var body: some View {
         TextField(placeholder, text: $value)
+            .textFieldStyle(.plain)
+            .font(.system(.body, design: .monospaced))
             .accessibilityLabel((AppLanguage.english ? "Edit \(columnName)" : "编辑 \(columnName)"))
             .focused($focused)
             .onAppear { focused = true }
+            .onKeyPress(keys: [.tab]) { press in
+                if let onTab {
+                    onTab(press.modifiers.contains(.shift) ? -1 : 1)
+                    return .handled
+                }
+                return .ignored
+            }
             .disabled(saving)
     }
 }

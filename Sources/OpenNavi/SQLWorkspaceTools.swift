@@ -93,7 +93,6 @@ struct QueryHistoryView: View {
                 WorkbenchSegments(ui("状态"), selection: $vm.filterStatus, items: QueryHistoryViewModel.StatusFilter.allCases) { ui($0.rawValue) }
                     .frame(width: 187)
                 TextField(ui("搜索 SQL 或连接"), text: $vm.search)
-                    .textFieldStyle(.roundedBorder)
                     .frame(width: 200)
                 Button(ui("清空"), role: .destructive) { store.clear() }.disabled(store.entries.isEmpty)
                 Button(ui("关闭")) { dismiss() }
@@ -251,7 +250,7 @@ struct SQLSnippetsView: View {
             HStack(spacing: 12) {
                 Label(ui("SQL 代码片段"), systemImage: "text.badge.star").font(.title3.weight(.semibold))
                 Spacer()
-                TextField(ui("搜索片段"), text: $vm.search).textFieldStyle(.roundedBorder).frame(width: 180)
+                TextField(ui("搜索片段"), text: $vm.search).frame(width: 180)
                 if store.hasHidden { Button(ui("恢复内置")) { store.restoreDefaults() } }
                 Button(ui("新建片段"), systemImage: "plus") { vm.showAdd.toggle() }
                 Button(ui("关闭")) { dismiss() }
@@ -261,8 +260,8 @@ struct SQLSnippetsView: View {
             if vm.showAdd {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        TextField(ui("片段标题"), text: $vm.newTitle).textFieldStyle(.roundedBorder)
-                        TextField(ui("分类"), text: $vm.newCategory).textFieldStyle(.roundedBorder).frame(width: 130)
+                        TextField(ui("片段标题"), text: $vm.newTitle)
+                        TextField(ui("分类"), text: $vm.newCategory).frame(width: 130)
                     }
                     TextEditor(text: $vm.newSQL)
                         .font(.system(.callout, design: .monospaced))

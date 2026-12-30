@@ -151,15 +151,16 @@ struct TableEditorView: View {
                     if added {
                         if model.inserts.indices.contains(row) { model.inserts[row][col.name] = .text(text) }
                     } else { model.set(text, row: row, column: index) }
-                })).textFieldStyle(.roundedBorder)
-                Menu {
-                    Button(ui("设为 NULL")) {
+                }))
+                WorkbenchPopoverMenu(width: 140, showChevron: false, plainTrigger: true, items: [
+                    WorkbenchPopoverItem(ui("设为 NULL")) {
                         if added { model.inserts[row][col.name] = .null }
                         else { model.set(nil, row: row, column: index) }
                     }
-                    if added { Button(ui("使用默认值")) { model.inserts[row][col.name] = nil } }
-                } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                ] + (added ? [WorkbenchPopoverItem(ui("使用默认值")) { model.inserts[row][col.name] = nil }] : [])) {
+                    Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
+                }
+                .fixedSize()
             }
         } else { Text(value ?? hint).lineLimit(1).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
     }
@@ -218,7 +219,7 @@ struct RecordField: View {
             HStack {
                 if editable {
                     TextField(ui("值"), text: Binding(get: { value ?? "" }, set: { value = $0 }), axis: .vertical)
-                        .textFieldStyle(.roundedBorder).lineLimit(1...5).disabled(value == nil)
+                        .lineLimit(1...5).disabled(value == nil)
                         .accessibilityLabel(name)
                     Toggle("NULL", isOn: Binding(get: { value == nil }, set: { value = $0 ? nil : (initialValue ?? "") }))
                         .toggleStyle(.checkbox).accessibilityLabel((AppLanguage.english ? "\(name): Set NULL" : "\(name)：设为 NULL"))

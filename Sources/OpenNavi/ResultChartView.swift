@@ -28,6 +28,15 @@ struct ResultChartView: View {
     @State private var metric = -1
     @State private var category = 0
 
+    static func canChart(_ result: QueryResult) -> Bool {
+        guard result.columns.count >= 2, !result.rows.isEmpty else { return false }
+        return result.columns.indices.contains { i in
+            result.rows.prefix(100).contains { row in
+                row.indices.contains(i) && Double(row[i] ?? "")?.isFinite == true
+            }
+        }
+    }
+
     private var numeric: [Int] {
         result.columns.indices.filter { i in
             result.rows.prefix(100).contains { row in

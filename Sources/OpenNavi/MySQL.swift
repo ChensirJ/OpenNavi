@@ -36,8 +36,12 @@ struct MySQLSettings: Codable, Hashable, Sendable {
 final class MySQL {
     private var handle: UnsafeMutablePointer<MYSQL>?
     private var tunnel: SSHTunnel?
+    private let settings: MySQLSettings
+    private let cancelLock = NSLock()
+    private var threadID: UInt = 0
 
     init(settings: MySQLSettings) throws {
+        self.settings = settings
         try settings.validateConnectionParameters()
         var targetHost = settings.host
         var targetPort = UInt32(settings.port) ?? 3306
@@ -52,6 +56,17 @@ final class MySQL {
             throw DatabaseError(message: ui("无法分配 MySQL 连接。"))
         }
         self.handle = handle
+        var connectTimeout: UInt32 = 10
+        mysql_options(handle, MYSQL_OPT_CONNECT_TIMEOUT, &connectTimeout)
+        var sslMode: UInt32
+        switch settings.sslMode {
+        case "disable": sslMode = UInt32(SSL_MODE_DISABLED.rawValue)
+        case "require": sslMode = UInt32(SSL_MODE_REQUIRED.rawValue)
+        case "verify-ca": sslMode = UInt32(SSL_MODE_VERIFY_CA.rawValue)
+        case "verify-full": sslMode = UInt32(SSL_MODE_VERIFY_IDENTITY.rawValue)
+        default: sslMode = UInt32(SSL_MODE_PREFERRED.rawValue)
+        }
+        mysql_options(handle, MYSQL_OPT_SSL_MODE, &sslMode)
         let flags = UInt(CLIENT_MULTI_STATEMENTS)
         guard mysql_real_connect(handle, targetHost, settings.user, settings.password, settings.database.isEmpty ? nil : settings.database,
                                  targetPort, nil, flags) != nil else {
@@ -59,11 +74,31 @@ final class MySQL {
             throw DatabaseError(message: message)
         }
         mysql_set_character_set(handle, "utf8mb4")
+        cancelLock.lock()
+        threadID = UInt(mysql_thread_id(handle))
+        cancelLock.unlock()
     }
 
     deinit {
+        cancelLock.lock()
+        threadID = 0
+        cancelLock.unlock()
         if let handle { mysql_close(handle) }
         tunnel?.close()
+    }
+
+    func cancelActiveQuery() {
+        cancelLock.lock()
+        let tid = threadID
+        cancelLock.unlock()
+        guard tid > 0 else { return }
+        if let control = try? MySQL(settings: settings) {
+            _ = try? control.run("KILL QUERY \(tid)")
+        }
+    }
+
+    func listDatabases() throws -> [String] {
+        try run("SHOW DATABASES", limit: 1000).rows.compactMap { $0[0] }.sorted()
     }
 
     var isConnected: Bool { handle != nil && mysql_ping(handle) == 0 }
@@ -347,6 +382,17 @@ final class MySQL {
 
     func columnNames(for object: DatabaseObject) throws -> [String] {
         try run("SELECT COLUMN_NAME FROM information_schema.columns WHERE \(metadataFilter(object)) ORDER BY ORDINAL_POSITION", limit: 1000).rows.compactMap { $0[0] }
+    }
+
+    func columnComments(for object: DatabaseObject) throws -> [String: String] {
+        let rows = try run("SELECT COLUMN_NAME, COLUMN_COMMENT FROM information_schema.columns WHERE \(metadataFilter(object)) AND COLUMN_COMMENT <> '' ORDER BY ORDINAL_POSITION", limit: 1000).rows
+        var map: [String: String] = [:]
+        for row in rows where row.count >= 2 {
+            if let name = row[0], let raw = row[1]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                map[name.lowercased()] = raw
+            }
+        }
+        return map
     }
 }
 

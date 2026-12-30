@@ -260,9 +260,9 @@ struct RedisWorkbenchView: View {
     private var connectionBar: some View {
         HStack(spacing: 8) {
             Label("Redis", systemImage: "bolt.horizontal.circle.fill").font(.headline).foregroundStyle(.red)
-            TextField(ui("主机"), text: $vm.settings.host).textFieldStyle(.roundedBorder).frame(width: 125)
-            TextField(ui("端口"), text: $vm.settings.port).textFieldStyle(.roundedBorder).frame(width: 65)
-            SecureField(ui("密码（可选）"), text: $vm.settings.password).textFieldStyle(.roundedBorder).frame(width: AppLanguage.english ? 150 : 110)
+            TextField(ui("主机"), text: $vm.settings.host).frame(width: 125)
+            TextField(ui("端口"), text: $vm.settings.port).frame(width: 65)
+            SecureField(ui("密码（可选）"), text: $vm.settings.password).frame(width: AppLanguage.english ? 150 : 110)
             WorkbenchChoice("DB", selection: Binding(get: { vm.settings.database }, set: { vm.switchDatabase($0) }), showTitle: false, display: { Text("DB \(vm.settings.database)") }) {
                 ForEach(0..<16, id: \.self) { db in Text("DB \(db)").tag(db) }
             }.labelsHidden().frame(width: 78)
@@ -282,14 +282,13 @@ struct RedisWorkbenchView: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 TextField(ui("搜索模式（如 user:*）"), text: $vm.searchPattern)
-                    .textFieldStyle(.roundedBorder)
                     .onSubmit { vm.refreshKeys() }
                 Button("", systemImage: "arrow.clockwise") { vm.refreshKeys() }
                     .labelStyle(.iconOnly)
             }.padding(8)
             if vm.showNewKey {
                 VStack(spacing: 6) {
-                    TextField(ui("新 Key 名称"), text: $vm.newKeyName).textFieldStyle(.roundedBorder)
+                    TextField(ui("新 Key 名称"), text: $vm.newKeyName)
                     HStack {
                         WorkbenchChoice(ui("类型"), selection: $vm.newKeyKind, showTitle: false, display: { Text(vm.newKeyKind.capitalized) }) {
                             Text("String").tag("string"); Text("Hash").tag("hash")
@@ -297,7 +296,7 @@ struct RedisWorkbenchView: View {
                         }.labelsHidden()
                         Button(ui("创建")) { vm.createNewKey() }.buttonStyle(WorkbenchButtonStyle(primary: true))
                     }
-                    TextField(ui("初始值"), text: $vm.newKeyValue).textFieldStyle(.roundedBorder)
+                    TextField(ui("初始值"), text: $vm.newKeyValue)
                 }.padding(8).background(Color(nsColor: .controlBackgroundColor))
             }
             Divider()
@@ -318,7 +317,7 @@ struct RedisWorkbenchView: View {
                         .background(Color.red.opacity(0.85), in: Capsule())
                     Text(key).font(.system(.headline, design: .monospaced)).textSelection(.enabled)
                     Spacer()
-                    TextField(ui("TTL (秒)"), text: $vm.newTTLText).textFieldStyle(.roundedBorder).frame(width: 85)
+                    TextField(ui("TTL (秒)"), text: $vm.newTTLText).frame(width: 85)
                     Button(ui("设 TTL")) { vm.updateTTL() }
                     Button(ui("删除"), role: .destructive) { vm.deleteSelectedKey() }
                 }
@@ -335,8 +334,8 @@ struct RedisWorkbenchView: View {
                     }
                 case "hash":
                     HStack {
-                        TextField("Field", text: $vm.addField).textFieldStyle(.roundedBorder)
-                        TextField("Value", text: $vm.addValue).textFieldStyle(.roundedBorder)
+                        TextField("Field", text: $vm.addField)
+                        TextField("Value", text: $vm.addValue)
                         Button(ui("写入 HSET")) { vm.addCollectionItem() }.disabled(vm.addField.isEmpty)
                     }
                     List(vm.hashEntries, id: \.field) { entry in
@@ -350,7 +349,7 @@ struct RedisWorkbenchView: View {
                     }
                 case "list":
                     HStack {
-                        TextField(ui("新元素"), text: $vm.addValue).textFieldStyle(.roundedBorder)
+                        TextField(ui("新元素"), text: $vm.addValue)
                         Button(ui("追加 RPUSH")) { vm.addCollectionItem() }.disabled(vm.addValue.isEmpty)
                     }
                     List(Array(vm.listItems.enumerated()), id: \.offset) { idx, item in
@@ -361,7 +360,7 @@ struct RedisWorkbenchView: View {
                     }
                 case "set":
                     HStack {
-                        TextField(ui("新成员"), text: $vm.addValue).textFieldStyle(.roundedBorder)
+                        TextField(ui("新成员"), text: $vm.addValue)
                         Button(ui("添加 SADD")) { vm.addCollectionItem() }.disabled(vm.addValue.isEmpty)
                     }
                     List(vm.setMembers, id: \.self) { member in
@@ -369,8 +368,8 @@ struct RedisWorkbenchView: View {
                     }
                 case "zset":
                     HStack {
-                        TextField("Score", text: $vm.addField).textFieldStyle(.roundedBorder).frame(width: 80)
-                        TextField("Member", text: $vm.addValue).textFieldStyle(.roundedBorder)
+                        TextField("Score", text: $vm.addField).frame(width: 80)
+                        TextField("Member", text: $vm.addValue)
                         Button(ui("添加 ZADD")) { vm.addCollectionItem() }.disabled(vm.addValue.isEmpty)
                     }
                     List(vm.zsetEntries, id: \.member) { entry in
@@ -392,12 +391,12 @@ struct RedisWorkbenchView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Label("Redis CLI", systemImage: "terminal").font(.caption.weight(.semibold))
-                Menu(ui("命令模板")) {
-                    ForEach(["PING","INFO server","INFO memory","INFO stats","DBSIZE","TIME","SCAN 0 MATCH * COUNT 100","TYPE key","TTL key","GET key","STRLEN key","HGETALL key","HLEN key","LRANGE key 0 49","SMEMBERS key","ZRANGE key 0 49 WITHSCORES","XLEN key","XRANGE key - + COUNT 20","SET demo:message hello EX 60","HSET demo:hash name OpenNavi","LPUSH demo:list hello","SADD demo:set apple","ZADD demo:rank 100 alice"], id: \.self) { command in
-                        Button(command) {
-                            vm.cliInput = command.replacingOccurrences(of: " key", with: " " + (vm.selectedKey ?? "key"))
-                        }
+                WorkbenchPopoverMenu(width: 240, items: ["PING","INFO server","INFO memory","INFO stats","DBSIZE","TIME","SCAN 0 MATCH * COUNT 100","TYPE key","TTL key","GET key","STRLEN key","HGETALL key","HLEN key","LRANGE key 0 49","SMEMBERS key","ZRANGE key 0 49 WITHSCORES","XLEN key","XRANGE key - + COUNT 20","SET demo:message hello EX 60","HSET demo:hash name OpenNavi","LPUSH demo:list hello","SADD demo:set apple","ZADD demo:rank 100 alice"].map { command in
+                    WorkbenchPopoverItem(command) {
+                        vm.cliInput = command.replacingOccurrences(of: " key", with: " " + (vm.selectedKey ?? "key"))
                     }
+                }) {
+                    Text(ui("命令模板"))
                 }.fixedSize()
                 Button(ui("清空")) { vm.cliOutput = "" }
                 Spacer()

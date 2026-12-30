@@ -101,6 +101,8 @@ struct PostgresSettings: Codable, Hashable, Sendable {
 final class Postgres {
     private let handle: OpaquePointer
     private var tunnel: SSHTunnel?
+    private let cancelLock = NSLock()
+    private var cancelHandle: OpaquePointer?
 
     init(settings: PostgresSettings) throws {
         try settings.validateConnectionParameters()
@@ -127,11 +129,31 @@ final class Postgres {
             throw error
         }
         handle = connection
+        cancelHandle = PQgetCancel(connection)
     }
 
     deinit {
+        cancelLock.lock()
+        if let cancelHandle {
+            PQfreeCancel(cancelHandle)
+            self.cancelHandle = nil
+        }
+        cancelLock.unlock()
         PQfinish(handle)
         tunnel?.close()
+    }
+
+    func cancelActiveQuery() {
+        cancelLock.lock()
+        defer { cancelLock.unlock() }
+        guard let cancelHandle else { return }
+        var errBuf = [CChar](repeating: 0, count: 256)
+        _ = PQcancel(cancelHandle, &errBuf, Int32(errBuf.count))
+    }
+
+    func listDatabases() throws -> [String] {
+        try run("SELECT datname FROM pg_catalog.pg_database WHERE datistemplate = false AND datallowconn = true ORDER BY datname", limit: 1000)
+            .rows.compactMap { $0[0] }
     }
 
     var isConnected: Bool { PQstatus(handle) == CONNECTION_OK }
@@ -766,6 +788,26 @@ final class Postgres {
             WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped
             ORDER BY a.attnum
             """, [schema, object.name], limit: 1000).rows.compactMap { $0[0] }
+    }
+
+    func columnComments(for object: DatabaseObject) throws -> [String: String] {
+        let schema = object.schema ?? "public"
+        let rows = try executeParameters("""
+            SELECT a.attname, pg_catalog.col_description(c.oid, a.attnum)
+            FROM pg_catalog.pg_attribute a
+            JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped
+              AND pg_catalog.col_description(c.oid, a.attnum) IS NOT NULL
+            ORDER BY a.attnum
+            """, [schema, object.name], limit: 1000).rows
+        var map: [String: String] = [:]
+        for row in rows where row.count >= 2 {
+            if let name = row[0], let raw = row[1]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                map[name.lowercased()] = raw
+            }
+        }
+        return map
     }
 }
 

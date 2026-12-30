@@ -309,17 +309,16 @@ struct DataTransferView: View {
                                 case .sqlite:
                                     HStack {
                                         TextField(ui("目标 SQLite 文件路径（不存在将自动新建）"), text: $vm.sqlitePath)
-                                            .textFieldStyle(.roundedBorder)
                                         Button(ui("选择…")) { chooseSQLiteTarget() }
                                     }
                                 case .postgres:
                                     Form {
-                                        TextField(ui("主机"), text: $vm.postgresTarget.host)
-                                        TextField(ui("端口"), text: $vm.postgresTarget.port)
-                                        TextField(ui("数据库"), text: $vm.postgresTarget.database)
-                                        TextField(ui("目标 Schema"), text: $vm.targetSchema)
-                                        TextField(ui("用户名"), text: $vm.postgresTarget.user)
-                                        SecureField(ui("密码"), text: $vm.postgresTarget.password)
+                                        WorkbenchField(ui("主机"), text: $vm.postgresTarget.host)
+                                        WorkbenchField(ui("端口"), text: $vm.postgresTarget.port)
+                                        WorkbenchField(ui("数据库"), text: $vm.postgresTarget.database)
+                                        WorkbenchField(ui("目标 Schema"), text: $vm.targetSchema)
+                                        WorkbenchField(ui("用户名"), text: $vm.postgresTarget.user)
+                                        WorkbenchSecureField(ui("密码"), text: $vm.postgresTarget.password)
                                         WorkbenchChoice("TLS", selection: $vm.postgresTarget.sslMode, display: { Text(PostgresSettings.sslModeTitle(vm.postgresTarget.sslMode)) }) {
                                             Text(ui("优先加密（不支持则明文）")).tag("prefer")
                                             Text(ui("不加密")).tag("disable")
@@ -330,11 +329,11 @@ struct DataTransferView: View {
                                     }
                                 case .mysql:
                                     Form {
-                                        TextField(ui("主机"), text: $vm.mysqlTarget.host)
-                                        TextField(ui("端口"), text: $vm.mysqlTarget.port)
-                                        TextField(ui("目标数据库"), text: $vm.mysqlTarget.database)
-                                        TextField(ui("用户名"), text: $vm.mysqlTarget.user)
-                                        SecureField(ui("密码"), text: $vm.mysqlTarget.password)
+                                        WorkbenchField(ui("主机"), text: $vm.mysqlTarget.host)
+                                        WorkbenchField(ui("端口"), text: $vm.mysqlTarget.port)
+                                        WorkbenchField(ui("目标数据库"), text: $vm.mysqlTarget.database)
+                                        WorkbenchField(ui("用户名"), text: $vm.mysqlTarget.user)
+                                        WorkbenchSecureField(ui("密码"), text: $vm.mysqlTarget.password)
                                     }
                                 }
                             }.padding(6)

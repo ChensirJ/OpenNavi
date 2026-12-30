@@ -22,200 +22,121 @@ ctx.setAllowsAntialiasing(true)
 ctx.setShouldAntialias(true)
 ctx.interpolationQuality = .high
 
-func color(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1.0) -> CGColor {
+func rgba(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1.0) -> CGColor {
     CGColor(colorSpace: colorSpace, components: [r, g, b, a])!
 }
 
-// 1. Apple HIG macOS Squircle canvas with subtle shadow
-let inset: CGFloat = 86
+// 1. Flat macOS Squircle canvas (modern solid royal-cobalt blue, zero muddy 3D shadows/glows)
+let inset: CGFloat = 92
 let iconRect = CGRect(x: inset, y: inset, width: size - inset * 2, height: size - inset * 2)
-let radius: CGFloat = 192
+let radius: CGFloat = 188
 let squircle = CGPath(roundedRect: iconRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
 
-ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -18), blur: 36, color: color(0.02, 0.06, 0.16, 0.45))
-ctx.addPath(squircle)
-ctx.setFillColor(color(0.07, 0.14, 0.34))
-ctx.fillPath()
-ctx.restoreGState()
+let bgBlue = rgba(0.118, 0.369, 0.949) // #1E5EF2 — crisp flat modern blue
 
-// 2. Rich deep indigo -> royal blue -> ocean cyan gradient background
 ctx.saveGState()
 ctx.addPath(squircle)
-ctx.clip()
-
-let bgColors = [
-    color(0.06, 0.11, 0.28),
-    color(0.09, 0.25, 0.56),
-    color(0.08, 0.48, 0.78)
-] as CFArray
-if let bgGradient = CGGradient(colorsSpace: colorSpace, colors: bgColors, locations: [0.0, 0.55, 1.0]) {
-    ctx.drawLinearGradient(
-        bgGradient,
-        start: CGPoint(x: iconRect.minX, y: iconRect.minY),
-        end: CGPoint(x: iconRect.maxX, y: iconRect.maxY),
-        options: []
-    )
-}
-
-// Subtle top-left ambient glow
-let glowColors = [color(0.35, 0.78, 1.0, 0.38), color(0.35, 0.78, 1.0, 0.0)] as CFArray
-if let glow = CGGradient(colorsSpace: colorSpace, colors: glowColors, locations: [0.0, 1.0]) {
-    ctx.drawRadialGradient(
-        glow,
-        startCenter: CGPoint(x: iconRect.minX + 180, y: iconRect.maxY - 120),
-        startRadius: 0,
-        endCenter: CGPoint(x: iconRect.minX + 180, y: iconRect.maxY - 120),
-        endRadius: 520,
-        options: [.drawsAfterEndLocation]
-    )
-}
-
-// Bottom-right subtle violet depth glow
-let bottomGlow = [color(0.38, 0.22, 0.85, 0.28), color(0.38, 0.22, 0.85, 0.0)] as CFArray
-if let bg2 = CGGradient(colorsSpace: colorSpace, colors: bottomGlow, locations: [0.0, 1.0]) {
-    ctx.drawRadialGradient(
-        bg2,
-        startCenter: CGPoint(x: iconRect.maxX - 140, y: iconRect.minY + 140),
-        startRadius: 0,
-        endCenter: CGPoint(x: iconRect.maxX - 140, y: iconRect.minY + 140),
-        endRadius: 420,
-        options: [.drawsAfterEndLocation]
-    )
-}
-
-// 3. Layered translucent glass database discs (3 sleek tiers)
-func drawDatabaseLayer(centerY: CGFloat, width: CGFloat, thickness: CGFloat, topAlpha: CGFloat, bodyAlpha: CGFloat) {
-    let x = (size - width) / 2
-    let ellipseH: CGFloat = width * 0.27
-
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -14), blur: 24, color: color(0.02, 0.07, 0.20, 0.35))
-
-    // Cylinder body path
-    let body = CGMutablePath()
-    body.move(to: CGPoint(x: x, y: centerY))
-    body.addLine(to: CGPoint(x: x, y: centerY - thickness))
-    body.addEllipse(in: CGRect(x: x, y: centerY - thickness - ellipseH / 2, width: width, height: ellipseH))
-    body.addRect(CGRect(x: x, y: centerY - thickness, width: width, height: thickness))
-
-    let sidePath = CGMutablePath()
-    sidePath.move(to: CGPoint(x: x, y: centerY))
-    sidePath.addLine(to: CGPoint(x: x, y: centerY - thickness))
-    // Bottom arc
-    sidePath.addCurve(
-        to: CGPoint(x: x + width, y: centerY - thickness),
-        control1: CGPoint(x: x, y: centerY - thickness - ellipseH * 0.72),
-        control2: CGPoint(x: x + width, y: centerY - thickness - ellipseH * 0.72)
-    )
-    sidePath.addLine(to: CGPoint(x: x + width, y: centerY))
-    sidePath.closeSubpath()
-
-    ctx.addPath(sidePath)
-    ctx.clip()
-    let sideGradColors = [
-        color(0.74, 0.89, 1.0, bodyAlpha),
-        color(0.95, 0.98, 1.0, bodyAlpha + 0.08),
-        color(0.65, 0.84, 0.98, bodyAlpha)
-    ] as CFArray
-    if let sideGrad = CGGradient(colorsSpace: colorSpace, colors: sideGradColors, locations: [0.0, 0.42, 1.0]) {
-        ctx.drawLinearGradient(sideGrad, start: CGPoint(x: x, y: centerY), end: CGPoint(x: x + width, y: centerY), options: [])
-    }
-    ctx.restoreGState()
-
-    // Top ellipse face
-    let topRect = CGRect(x: x, y: centerY - ellipseH / 2, width: width, height: ellipseH)
-    ctx.saveGState()
-    ctx.addEllipse(in: topRect)
-    ctx.clip()
-    let topGradColors = [
-        color(1.0, 1.0, 1.0, topAlpha),
-        color(0.84, 0.94, 1.0, topAlpha * 0.92)
-    ] as CFArray
-    if let topGrad = CGGradient(colorsSpace: colorSpace, colors: topGradColors, locations: [0.0, 1.0]) {
-        ctx.drawLinearGradient(topGrad, start: CGPoint(x: x, y: topRect.maxY), end: CGPoint(x: x + width, y: topRect.minY), options: [])
-    }
-    ctx.restoreGState()
-
-    // Crisp specular rim on top ellipse
-    ctx.saveGState()
-    ctx.addEllipse(in: topRect.insetBy(dx: 1.5, dy: 1.5))
-    ctx.setStrokeColor(color(1.0, 1.0, 1.0, 0.75))
-    ctx.setLineWidth(3.0)
-    ctx.strokePath()
-    ctx.restoreGState()
-}
-
-let dbWidth: CGFloat = 460
-drawDatabaseLayer(centerY: 365, width: dbWidth, thickness: 86, topAlpha: 0.78, bodyAlpha: 0.68)
-drawDatabaseLayer(centerY: 505, width: dbWidth, thickness: 86, topAlpha: 0.88, bodyAlpha: 0.78)
-drawDatabaseLayer(centerY: 645, width: dbWidth, thickness: 86, topAlpha: 0.97, bodyAlpha: 0.88)
-
-// 4. Precision Navigation Compass Badge (bottom-right) representing "OpenNavi"
-let badgeCenter = CGPoint(x: 690, y: 318)
-let badgeRadius: CGFloat = 132
-
-ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: color(0.01, 0.05, 0.16, 0.50))
-let badgeRect = CGRect(x: badgeCenter.x - badgeRadius, y: badgeCenter.y - badgeRadius, width: badgeRadius * 2, height: badgeRadius * 2)
-ctx.addEllipse(in: badgeRect)
-ctx.setFillColor(color(0.05, 0.14, 0.30))
+ctx.setFillColor(bgBlue)
 ctx.fillPath()
 ctx.restoreGState()
 
 ctx.saveGState()
-ctx.addEllipse(in: badgeRect)
+ctx.addPath(squircle)
 ctx.clip()
-let badgeGradColors = [color(0.05, 0.72, 0.85), color(0.10, 0.45, 0.92)] as CFArray
-if let badgeGrad = CGGradient(colorsSpace: colorSpace, colors: badgeGradColors, locations: [0.0, 1.0]) {
-    ctx.drawLinearGradient(badgeGrad, start: CGPoint(x: badgeRect.minX, y: badgeRect.minY), end: CGPoint(x: badgeRect.maxX, y: badgeRect.maxY), options: [])
+
+// 2. Minimalist flat geometric 3-tier database mark (pure crisp white)
+let dbWidth: CGFloat = 432
+let dbX: CGFloat = (size - dbWidth) / 2 - 22
+let ellipseH: CGFloat = 112
+
+// Helper for a clean flat curved cylinder band (no gradients, no specular rims, no shadows)
+func drawFlatBand(topY: CGFloat, height: CGFloat, fill: CGColor) {
+    let path = CGMutablePath()
+    // Top inner curve (matches the ellipse curve above)
+    path.move(to: CGPoint(x: dbX, y: topY))
+    path.addCurve(
+        to: CGPoint(x: dbX + dbWidth, y: topY),
+        control1: CGPoint(x: dbX, y: topY - ellipseH * 0.68),
+        control2: CGPoint(x: dbX + dbWidth, y: topY - ellipseH * 0.68)
+    )
+    path.addLine(to: CGPoint(x: dbX + dbWidth, y: topY - height))
+    // Bottom curve
+    path.addCurve(
+        to: CGPoint(x: dbX, y: topY - height),
+        control1: CGPoint(x: dbX + dbWidth, y: topY - height - ellipseH * 0.68),
+        control2: CGPoint(x: dbX, y: topY - height - ellipseH * 0.68)
+    )
+    path.closeSubpath()
+    ctx.addPath(path)
+    ctx.setFillColor(fill)
+    ctx.fillPath()
 }
-ctx.restoreGState()
 
-// White ring around compass badge
-ctx.saveGState()
-ctx.addEllipse(in: badgeRect.insetBy(dx: 4, dy: 4))
-ctx.setStrokeColor(color(1, 1, 1, 0.88))
-ctx.setLineWidth(7)
-ctx.strokePath()
-ctx.restoreGState()
+// Top oval cap
+let topCapY: CGFloat = 668
+let topCapRect = CGRect(x: dbX, y: topCapY - ellipseH / 2, width: dbWidth, height: ellipseH)
+ctx.addEllipse(in: topCapRect)
+ctx.setFillColor(rgba(1.0, 1.0, 1.0, 1.0))
+ctx.fillPath()
 
-// Compass needle (tilted 45 deg NE-SW)
+// Middle band
+drawFlatBand(topY: 624, height: 102, fill: rgba(1.0, 1.0, 1.0, 0.90))
+
+// Bottom band
+drawFlatBand(topY: 486, height: 102, fill: rgba(1.0, 1.0, 1.0, 0.78))
+
+// 3. Flat geometric navigation compass badge (bottom-right) with clean knockout ring
+let badgeCenter = CGPoint(x: 682, y: 344)
+let knockoutRadius: CGFloat = 152
+let badgeRadius: CGFloat = 124
+
+// Flat knockout ring in exact background blue for crisp separation
+ctx.addEllipse(in: CGRect(
+    x: badgeCenter.x - knockoutRadius,
+    y: badgeCenter.y - knockoutRadius,
+    width: knockoutRadius * 2,
+    height: knockoutRadius * 2
+))
+ctx.setFillColor(bgBlue)
+ctx.fillPath()
+
+// Solid flat dark-navy compass disc (#0F172A)
+ctx.addEllipse(in: CGRect(
+    x: badgeCenter.x - badgeRadius,
+    y: badgeCenter.y - badgeRadius,
+    width: badgeRadius * 2,
+    height: badgeRadius * 2
+))
+ctx.setFillColor(rgba(0.059, 0.090, 0.165))
+ctx.fillPath()
+
+// Flat geometric 45-degree compass diamond needle
 ctx.saveGState()
 ctx.translateBy(x: badgeCenter.x, y: badgeCenter.y)
 ctx.rotate(by: -.pi / 4)
 
 let northNeedle = CGMutablePath()
-northNeedle.move(to: CGPoint(x: 0, y: 84))
+northNeedle.move(to: CGPoint(x: 0, y: 80))
 northNeedle.addLine(to: CGPoint(x: 24, y: 0))
 northNeedle.addLine(to: CGPoint(x: -24, y: 0))
 northNeedle.closeSubpath()
 ctx.addPath(northNeedle)
-ctx.setFillColor(color(1.0, 1.0, 1.0, 0.98))
+ctx.setFillColor(rgba(1.0, 1.0, 1.0, 1.0))
 ctx.fillPath()
 
 let southNeedle = CGMutablePath()
-southNeedle.move(to: CGPoint(x: 0, y: -84))
+southNeedle.move(to: CGPoint(x: 0, y: -80))
 southNeedle.addLine(to: CGPoint(x: 24, y: 0))
 southNeedle.addLine(to: CGPoint(x: -24, y: 0))
 southNeedle.closeSubpath()
 ctx.addPath(southNeedle)
-ctx.setFillColor(color(0.75, 0.94, 1.0, 0.65))
+ctx.setFillColor(rgba(0.220, 0.741, 0.973, 1.0)) // #38BDF8 flat sky cyan
 ctx.fillPath()
 
 // Center pivot dot
-ctx.addEllipse(in: CGRect(x: -11, y: -11, width: 22, height: 22))
-ctx.setFillColor(color(0.06, 0.25, 0.52, 1.0))
+ctx.addEllipse(in: CGRect(x: -9, y: -9, width: 18, height: 18))
+ctx.setFillColor(rgba(0.059, 0.090, 0.165))
 ctx.fillPath()
-ctx.restoreGState()
-
-// 5. Crisp subtle inner glass border on main squircle
-ctx.saveGState()
-let borderPath = CGPath(roundedRect: iconRect.insetBy(dx: 2, dy: 2), cornerWidth: radius - 2, cornerHeight: radius - 2, transform: nil)
-ctx.addPath(borderPath)
-ctx.setStrokeColor(color(1.0, 1.0, 1.0, 0.26))
-ctx.setLineWidth(4.0)
-ctx.strokePath()
 ctx.restoreGState()
 
 ctx.restoreGState()

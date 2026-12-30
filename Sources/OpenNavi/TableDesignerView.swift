@@ -382,23 +382,23 @@ struct TableDesignerView: View {
                     case .indexes: indexesEditor
                     case .foreignKeys: foreignKeysEditor
                     }
-                }.frame(minHeight: 220).clipped()
-                ddlPreview(ddl).frame(minHeight: 130, idealHeight: 170).clipped()
+                }.frame(minHeight: 280).clipped()
+                ddlPreview(ddl).frame(minHeight: 88, idealHeight: 112, maxHeight: 220).clipped()
             }
             Divider()
             footer(ddl: ddl, validationErrors: validationErrors, executable: executable)
         }
-        .frame(width: 1060, height: 650)
+        .frame(width: 1080, height: 660)
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Label(vm.draft.isCreateMode ? ui("新建表") : (AppLanguage.english ? "Design Table · \(vm.draft.tableName)" : "设计表 · \(vm.draft.tableName)"), systemImage: "tablecells.badge.ellipsis")
-                .font(.title2.weight(.semibold))
+                .font(.system(size: 15, weight: .semibold))
             Text(vm.draft.engine.rawValue)
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                .font(.system(size: 11, weight: .medium))
+                .padding(.horizontal, 8).padding(.vertical, 2)
+                .background(Color.accentColor.opacity(0.12), in: Capsule())
                 .foregroundStyle(Color.accentColor)
             Spacer()
             WorkbenchSegments("", selection: $vm.activeTab, items: TableDesignerViewModel.Tab.allCases) { ui($0.rawValue) }
@@ -421,178 +421,222 @@ struct TableDesignerView: View {
             }
             Button(ui("关闭")) { dismiss() }
         }
-        .padding(16)
+        .padding(.horizontal, 16).padding(.vertical, 11)
         .background(WorkbenchPalette.canvas)
     }
 
+    private func flatMetaField(_ placeholder: String, text: Binding<String>, width: CGFloat? = nil, disabled: Bool = false) -> some View {
+        TextField(placeholder, text: text)
+            .textFieldStyle(.plain)
+            .font(.system(size: 12.5))
+            .padding(.horizontal, 8)
+            .frame(width: width, height: 25)
+            .background(Color.primary.opacity(disabled ? 0.03 : 0.055), in: RoundedRectangle(cornerRadius: 5))
+            .disabled(disabled)
+            .foregroundStyle(disabled ? .secondary : .primary)
+    }
+
     private var tableMetaBar: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 14) {
             if vm.draft.engine != .sqlite {
                 HStack(spacing: 6) {
                     Text("Schema").font(.caption).foregroundStyle(.secondary)
-                    TextField("public", text: $vm.draft.schema)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 150)
-                        .disabled(!vm.draft.isCreateMode)
+                    flatMetaField("public", text: $vm.draft.schema, width: 120, disabled: !vm.draft.isCreateMode)
                 }
             }
             HStack(spacing: 6) {
                 Text(ui("表名")).font(.caption).foregroundStyle(.secondary)
-                TextField("table_name", text: $vm.draft.tableName)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 200)
-                    .disabled(!vm.draft.isCreateMode)
+                flatMetaField("table_name", text: $vm.draft.tableName, width: 190, disabled: !vm.draft.isCreateMode)
             }
             if vm.draft.engine != .sqlite {
                 HStack(spacing: 6) {
                     Text(ui("表备注")).font(.caption).foregroundStyle(.secondary)
-                    TextField(ui("可选备注"), text: $vm.draft.tableComment)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(minWidth: 180, maxWidth: 260)
+                    flatMetaField(ui("可选备注"), text: $vm.draft.tableComment)
+                        .frame(minWidth: 180, maxWidth: 280)
                 }
             }
             Spacer()
             Text((AppLanguage.english ? "\(vm.draft.columns.count) columns · \(vm.draft.columns.filter(\.primaryKey).count) key columns" : "共 \(vm.draft.columns.count) 列 · 主键 \(vm.draft.columns.filter(\.primaryKey).count) 列"))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(Color.primary.opacity(0.025))
+    }
+
+    private var gridDivider: some View {
+        Rectangle().fill(Color.primary.opacity(0.07)).frame(width: 1)
     }
 
     private var columnsEditor: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(ui("顺序")).frame(width: 44, alignment: .center)
-                Text(ui("列名")).frame(width: 145, alignment: .leading)
-                Text(ui("数据类型")).frame(width: 165, alignment: .leading)
-                Text(ui("非空")).frame(width: 36, alignment: .center)
-                Text(AppLanguage.english ? "PK" : ui("主键")).frame(width: 36, alignment: .center)
-                Text(ui("自增")).frame(width: 36, alignment: .center)
-                Text(ui("唯一")).frame(width: 36, alignment: .center)
-                Text(ui("默认值")).frame(width: 170, alignment: .leading)
-                Text(ui("备注")).frame(maxWidth: .infinity, alignment: .leading)
-                Text(ui("删除")).frame(width: 36, alignment: .center)
+            HStack(spacing: 0) {
+                Text(ui("顺序")).frame(width: 48, alignment: .center)
+                gridDivider
+                Text(ui("列名")).padding(.horizontal, 8).frame(width: 155, alignment: .leading)
+                gridDivider
+                Text(ui("数据类型")).padding(.horizontal, 8).frame(width: 200, alignment: .leading)
+                gridDivider
+                Text(ui("非空")).frame(width: 40, alignment: .center)
+                gridDivider
+                Text(AppLanguage.english ? "PK" : ui("主键")).frame(width: 40, alignment: .center)
+                gridDivider
+                Text(ui("自增")).frame(width: 40, alignment: .center)
+                gridDivider
+                Text(ui("唯一")).frame(width: 40, alignment: .center)
+                gridDivider
+                Text(ui("默认值")).padding(.horizontal, 8).frame(width: 185, alignment: .leading)
+                gridDivider
+                Text(ui("备注")).padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading)
+                gridDivider
+                Text(ui("删除")).frame(width: 40, alignment: .center)
             }
-            .font(.caption.weight(.semibold))
+            .font(.system(size: 11.5, weight: .semibold))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 14).padding(.vertical, 7)
-            .background(Color(nsColor: .controlBackgroundColor))
+            .frame(height: 28)
+            .background(Color.primary.opacity(0.035))
             Divider()
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(vm.draft.columns.indices), id: \.self) { index in
                         columnRow(index: index)
-                        Divider()
+                        Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 1)
                     }
                 }
             }
+            .background(WorkbenchPalette.canvas)
         }
     }
 
     private func columnRow(index: Int) -> some View {
         let col = $vm.draft.columns[index]
         let typeValid = TableDesignerState.isValidDataType(col.dataType.wrappedValue, for: vm.draft.engine)
-        return HStack(spacing: 8) {
+        return HStack(spacing: 0) {
             HStack(spacing: 2) {
                 Button {
                     guard index > 0 else { return }
                     vm.draft.columns.swapAt(index, index - 1)
                 } label: {
-                    Image(systemName: "chevron.up").font(.system(size: 10, weight: .semibold)).frame(width: 18, height: 20)
+                    Image(systemName: "chevron.up").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.secondary).frame(width: 18, height: 22)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .disabled(index == 0)
+                .opacity(index == 0 ? 0.3 : 1)
                 .help(ui("上移此列"))
 
                 Button {
                     guard index + 1 < vm.draft.columns.count else { return }
                     vm.draft.columns.swapAt(index, index + 1)
                 } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).frame(width: 18, height: 20)
+                    Image(systemName: "chevron.down").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.secondary).frame(width: 18, height: 22)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .disabled(index + 1 >= vm.draft.columns.count)
+                .opacity(index + 1 >= vm.draft.columns.count ? 0.3 : 1)
                 .help(ui("下移此列"))
-            }.frame(width: 44)
+            }.frame(width: 48)
+
+            gridDivider
 
             TextField(ui("列名"), text: col.name)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 145)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5, design: .monospaced))
+                .padding(.horizontal, 8)
+                .frame(width: 155, height: 32, alignment: .leading)
 
-            HStack(spacing: 4) {
+            gridDivider
+
+            HStack(spacing: 2) {
                 TextField(ui("类型"), text: col.dataType)
-                    .textFieldStyle(.roundedBorder)
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(typeValid ? Color.clear : Color.red, lineWidth: 1.5))
-                Menu {
-                    ForEach(TableDesignerState.commonTypes(for: vm.draft.engine), id: \.self) { typeName in
-                        Button(typeName) { col.dataType.wrappedValue = typeName }
-                    }
-                } label: {
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5, design: .monospaced))
+                WorkbenchPopoverMenu(width: 170, showChevron: false, plainTrigger: true, items: TableDesignerState.commonTypes(for: vm.draft.engine).map { typeName in
+                    WorkbenchPopoverItem(typeName) { col.dataType.wrappedValue = typeName }
+                }) {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 20, height: 22)
+                        .frame(width: 18, height: 22)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
                 .fixedSize()
                 .help(ui("选择常用数据类型"))
-            }.frame(width: 165)
+            }
+            .padding(.leading, 8).padding(.trailing, 4)
+            .frame(width: 200, height: 32)
+            .background(typeValid ? Color.clear : Color.red.opacity(0.08))
+            .overlay(Rectangle().stroke(typeValid ? Color.clear : Color.red.opacity(0.65), lineWidth: 1))
 
-            Toggle("", isOn: col.notNull).labelsHidden().frame(width: 36)
-            Toggle("", isOn: col.primaryKey).labelsHidden().frame(width: 36).disabled(!vm.draft.isCreateMode)
-            Toggle("", isOn: col.autoIncrement).labelsHidden().frame(width: 36).disabled(!vm.draft.isCreateMode)
-            Toggle("", isOn: col.unique).labelsHidden().frame(width: 36).disabled(!vm.draft.isCreateMode)
+            gridDivider
+            Toggle("", isOn: col.notNull).labelsHidden().controlSize(.small).frame(width: 40)
+            gridDivider
+            Toggle("", isOn: col.primaryKey).labelsHidden().controlSize(.small).frame(width: 40).disabled(!vm.draft.isCreateMode)
+            gridDivider
+            Toggle("", isOn: col.autoIncrement).labelsHidden().controlSize(.small).frame(width: 40).disabled(!vm.draft.isCreateMode)
+            gridDivider
+            Toggle("", isOn: col.unique).labelsHidden().controlSize(.small).frame(width: 40).disabled(!vm.draft.isCreateMode)
+            gridDivider
 
-            HStack(spacing: 4) {
+            HStack(spacing: 2) {
                 TextField(ui("手写或选择默认值"), text: col.defaultValue)
-                    .textFieldStyle(.roundedBorder)
-                Menu {
-                    Button(ui("清空默认值")) { col.defaultValue.wrappedValue = "" }
-                    Divider()
-                    ForEach(TableDesignerState.commonDefaults(for: vm.draft.engine), id: \.self) { defVal in
-                        Button(defVal) { col.defaultValue.wrappedValue = defVal }
-                    }
-                } label: {
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .monospaced))
+                WorkbenchPopoverMenu(width: 190, showChevron: false, plainTrigger: true, items: [
+                    WorkbenchPopoverItem(ui("清空默认值")) { col.defaultValue.wrappedValue = "" },
+                    .divider
+                ] + TableDesignerState.commonDefaults(for: vm.draft.engine).map { defVal in
+                    WorkbenchPopoverItem(defVal) { col.defaultValue.wrappedValue = defVal }
+                }) {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 20, height: 22)
+                        .frame(width: 18, height: 22)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
                 .fixedSize()
                 .help(ui("选择常用默认值"))
-            }.frame(width: 170)
+            }
+            .padding(.leading, 8).padding(.trailing, 4)
+            .frame(width: 185, height: 32)
+
+            gridDivider
 
             TextField(ui("可选备注"), text: col.comment)
-                .textFieldStyle(.roundedBorder)
-                .frame(maxWidth: .infinity)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32, alignment: .leading)
                 .disabled(vm.draft.engine == .sqlite)
+
+            gridDivider
 
             Button(role: .destructive) {
                 vm.draft.columns.remove(at: index)
             } label: {
-                Image(systemName: "trash").foregroundStyle(.red)
+                Image(systemName: "trash")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(.borderless)
-            .frame(width: 36)
+            .buttonStyle(.plain)
+            .frame(width: 40, height: 32)
             .disabled(vm.draft.columns.count <= 1)
+            .opacity(vm.draft.columns.count <= 1 ? 0.3 : 0.8)
         }
-        .padding(.horizontal, 14).padding(.vertical, 6)
+        .frame(height: 32)
+        .background(Color(nsColor: .alternatingContentBackgroundColors[index % 2]))
     }
 
     private var indexesEditor: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(ui("索引名")).frame(width: 200, alignment: .leading)
-                Text(ui("列名（逗号分隔）")).frame(maxWidth: .infinity, alignment: .leading)
-                Text(ui("唯一")).frame(width: 50, alignment: .center)
-                Text(ui("操作")).frame(width: 44, alignment: .center)
+            HStack(spacing: 0) {
+                Text(ui("索引名")).padding(.horizontal, 10).frame(width: 220, alignment: .leading)
+                gridDivider
+                Text(ui("列名（逗号分隔）")).padding(.horizontal, 10).frame(maxWidth: .infinity, alignment: .leading)
+                gridDivider
+                Text(ui("唯一")).frame(width: 56, alignment: .center)
+                gridDivider
+                Text(ui("操作")).frame(width: 48, alignment: .center)
             }
-            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            .padding(.horizontal, 14).padding(.vertical, 7)
-            .background(Color(nsColor: .controlBackgroundColor))
+            .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+            .frame(height: 28)
+            .background(Color.primary.opacity(0.035))
             Divider()
             if vm.draft.indexes.isEmpty {
                 ContentUnavailableView(ui("暂无自定义索引"), systemImage: "list.number", description: Text(ui("点击右上角「添加索引」为表创建普通或唯一索引。")))
@@ -600,20 +644,35 @@ struct TableDesignerView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach($vm.draft.indexes) { $idx in
-                            HStack(spacing: 8) {
-                                TextField("idx_name", text: $idx.name).textFieldStyle(.roundedBorder).frame(width: 200)
-                                TextField("col1, col2", text: $idx.columns).textFieldStyle(.roundedBorder)
-                                Toggle("", isOn: $idx.unique).labelsHidden().frame(width: 50)
+                        ForEach(Array(vm.draft.indexes.indices), id: \.self) { index in
+                            let idx = $vm.draft.indexes[index]
+                            HStack(spacing: 0) {
+                                TextField("idx_name", text: idx.name)
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 12.5, design: .monospaced))
+                                    .padding(.horizontal, 10)
+                                    .frame(width: 220, height: 32)
+                                gridDivider
+                                TextField("col1, col2", text: idx.columns)
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 12.5, design: .monospaced))
+                                    .padding(.horizontal, 10)
+                                    .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32)
+                                gridDivider
+                                Toggle("", isOn: idx.unique).labelsHidden().controlSize(.small).frame(width: 56)
+                                gridDivider
                                 Button(role: .destructive) {
-                                    vm.draft.indexes.removeAll { $0.id == idx.id }
-                                } label: { Image(systemName: "trash").foregroundStyle(.red) }
-                                .buttonStyle(.borderless).frame(width: 44)
-                            }.padding(.horizontal, 14).padding(.vertical, 6)
-                            Divider()
+                                    vm.draft.indexes.remove(at: index)
+                                } label: { Image(systemName: "trash").font(.system(size: 11.5)).foregroundStyle(.secondary) }
+                                .buttonStyle(.plain).frame(width: 48, height: 32)
+                            }
+                            .frame(height: 32)
+                            .background(Color(nsColor: .alternatingContentBackgroundColors[index % 2]))
+                            Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 1)
                         }
                     }
                 }
+                .background(WorkbenchPalette.canvas)
             }
         }
     }
@@ -621,18 +680,23 @@ struct TableDesignerView: View {
     private var foreignKeysEditor: some View {
         let actions = ["NO ACTION", "CASCADE", "SET NULL", "RESTRICT"]
         return VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(ui("本表列")).frame(width: 130, alignment: .leading)
-                Text(ui("引用表")).frame(width: 150, alignment: .leading)
-                Text(ui("引用列")).frame(width: 120, alignment: .leading)
-                Text("ON DELETE").frame(width: 125, alignment: .leading)
-                Text("ON UPDATE").frame(width: 125, alignment: .leading)
+            HStack(spacing: 0) {
+                Text(ui("本表列")).padding(.horizontal, 10).frame(width: 150, alignment: .leading)
+                gridDivider
+                Text(ui("引用表")).padding(.horizontal, 10).frame(width: 180, alignment: .leading)
+                gridDivider
+                Text(ui("引用列")).padding(.horizontal, 10).frame(width: 140, alignment: .leading)
+                gridDivider
+                Text("ON DELETE").padding(.horizontal, 10).frame(width: 140, alignment: .leading)
+                gridDivider
+                Text("ON UPDATE").padding(.horizontal, 10).frame(width: 140, alignment: .leading)
                 Spacer()
-                Text(ui("操作")).frame(width: 44, alignment: .center)
+                gridDivider
+                Text(ui("操作")).frame(width: 48, alignment: .center)
             }
-            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            .padding(.horizontal, 14).padding(.vertical, 7)
-            .background(Color(nsColor: .controlBackgroundColor))
+            .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+            .frame(height: 28)
+            .background(Color.primary.opacity(0.035))
             Divider()
             if vm.draft.foreignKeys.isEmpty {
                 ContentUnavailableView(ui("暂无外键约束"), systemImage: "link", description: Text(ui("点击右上角「添加外键」定义外键关联与级联策略。")))
@@ -640,48 +704,69 @@ struct TableDesignerView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach($vm.draft.foreignKeys) { $fk in
-                            HStack(spacing: 8) {
-                                TextField("dept_id", text: $fk.column).textFieldStyle(.roundedBorder).frame(width: 130)
-                                TextField("departments", text: $fk.referencedTable).textFieldStyle(.roundedBorder).frame(width: 150)
-                                TextField("id", text: $fk.referencedColumn).textFieldStyle(.roundedBorder).frame(width: 120)
-                                WorkbenchChoice("", selection: $fk.onDelete, display: { Text(fk.onDelete) }) { ForEach(actions, id: \.self) { Text($0).tag($0) } }.labelsHidden().frame(width: 125)
-                                WorkbenchChoice("", selection: $fk.onUpdate, display: { Text(fk.onUpdate) }) { ForEach(actions, id: \.self) { Text($0).tag($0) } }.labelsHidden().frame(width: 125)
+                        ForEach(Array(vm.draft.foreignKeys.indices), id: \.self) { index in
+                            let fk = $vm.draft.foreignKeys[index]
+                            HStack(spacing: 0) {
+                                TextField("dept_id", text: fk.column)
+                                    .textFieldStyle(.plain).font(.system(size: 12.5, design: .monospaced))
+                                    .padding(.horizontal, 10).frame(width: 150, height: 32)
+                                gridDivider
+                                TextField("departments", text: fk.referencedTable)
+                                    .textFieldStyle(.plain).font(.system(size: 12.5, design: .monospaced))
+                                    .padding(.horizontal, 10).frame(width: 180, height: 32)
+                                gridDivider
+                                TextField("id", text: fk.referencedColumn)
+                                    .textFieldStyle(.plain).font(.system(size: 12.5, design: .monospaced))
+                                    .padding(.horizontal, 10).frame(width: 140, height: 32)
+                                gridDivider
+                                WorkbenchChoice("", selection: fk.onDelete, display: { Text(fk.onDelete.wrappedValue) }) { ForEach(actions, id: \.self) { Text($0).tag($0) } }
+                                    .labelsHidden().padding(.horizontal, 6).frame(width: 140)
+                                gridDivider
+                                WorkbenchChoice("", selection: fk.onUpdate, display: { Text(fk.onUpdate.wrappedValue) }) { ForEach(actions, id: \.self) { Text($0).tag($0) } }
+                                    .labelsHidden().padding(.horizontal, 6).frame(width: 140)
                                 Spacer()
+                                gridDivider
                                 Button(role: .destructive) {
-                                    vm.draft.foreignKeys.removeAll { $0.id == fk.id }
-                                } label: { Image(systemName: "trash").foregroundStyle(.red) }
-                                .buttonStyle(.borderless).frame(width: 44)
-                            }.padding(.horizontal, 14).padding(.vertical, 6)
-                            Divider()
+                                    vm.draft.foreignKeys.remove(at: index)
+                                } label: { Image(systemName: "trash").font(.system(size: 11.5)).foregroundStyle(.secondary) }
+                                .buttonStyle(.plain).frame(width: 48, height: 32)
+                            }
+                            .frame(height: 32)
+                            .background(Color(nsColor: .alternatingContentBackgroundColors[index % 2]))
+                            Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 1)
                         }
                     }
                 }
+                .background(WorkbenchPalette.canvas)
             }
         }
     }
 
     private func ddlPreview(_ ddl: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Label(ui("DDL 预览"), systemImage: "doc.text").font(.headline)
+                Label(ui("DDL 预览"), systemImage: "doc.text")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button(ui("复制 DDL"), systemImage: "doc.on.doc") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(ddl, forType: .string)
-                }.buttonStyle(.borderless)
+                }
+                .controlSize(.small)
             }
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .background(Color.primary.opacity(0.025))
+            Divider()
             ScrollView {
                 Text(ddl)
-                    .font(.system(.callout, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
             }
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+            .background(WorkbenchPalette.canvas)
         }
-        .padding(14)
     }
 
     private func footer(ddl: String, validationErrors: [String], executable: Bool) -> some View {
@@ -711,7 +796,7 @@ struct TableDesignerView: View {
             .buttonStyle(WorkbenchButtonStyle(primary: true))
             .disabled(vm.running || !executable)
         }
-        .padding(16)
+        .padding(.horizontal, 16).padding(.vertical, 10)
         .background(WorkbenchPalette.canvas)
     }
 }

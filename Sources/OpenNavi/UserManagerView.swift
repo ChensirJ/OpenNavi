@@ -106,14 +106,36 @@ struct UserManagerView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
                             GroupBox(ui("新建账号 / 角色")) {
-                                Form {
-                                    TextField(ui("用户名"), text: $vm.newUsername)
-                                    if engine == .mysql {
-                                        TextField(ui("允许主机（如 % 或 localhost）"), text: $vm.newHost)
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack(spacing: 10) {
+                                        Text(ui("用户名"))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 64, alignment: .trailing)
+                                        TextField(ui("输入用户名"), text: $vm.newUsername)
                                     }
-                                    SecureField(ui("密码"), text: $vm.newPassword)
+                                    if engine == .mysql {
+                                        HStack(spacing: 10) {
+                                            Text(ui("允许主机"))
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .frame(width: 64, alignment: .trailing)
+                                            TextField(ui("允许主机（如 % 或 localhost）"), text: $vm.newHost)
+                                        }
+                                    }
+                                    HStack(spacing: 10) {
+                                        Text(ui("密码"))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 64, alignment: .trailing)
+                                        SecureField(ui("输入密码"), text: $vm.newPassword)
+                                    }
                                     if engine == .postgres {
-                                        Toggle(ui("授予 SUPERUSER（谨慎）"), isOn: $vm.isSuperuser)
+                                        HStack(spacing: 10) {
+                                            Color.clear.frame(width: 64, height: 1)
+                                            Toggle(ui("授予 SUPERUSER（谨慎）"), isOn: $vm.isSuperuser)
+                                                .font(.callout)
+                                        }
                                     }
                                     HStack {
                                         Spacer()
@@ -121,7 +143,7 @@ struct UserManagerView: View {
                                             .buttonStyle(WorkbenchButtonStyle(primary: true))
                                             .disabled(vm.busy || vm.newUsername.trimmingCharacters(in: .whitespaces).isEmpty)
                                     }
-                                }.padding(8)
+                                }.padding(.top, 4)
                             }
 
                             if let sel = vm.selectedUser {
@@ -129,7 +151,6 @@ struct UserManagerView: View {
                                     VStack(alignment: .leading, spacing: 10) {
                                         TextField(engine == .mysql ? ui("目标对象（如 mydb.* 或 mydb.orders）") : ui("目标表或 ALL TABLES IN SCHEMA public"),
                                                   text: $vm.grantTarget)
-                                            .textFieldStyle(.roundedBorder)
                                         HStack(spacing: 14) {
                                             Toggle("SELECT", isOn: $vm.grantSelect)
                                             Toggle("INSERT", isOn: $vm.grantInsert)

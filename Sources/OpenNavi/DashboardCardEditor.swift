@@ -59,7 +59,7 @@ struct DashboardCardEditor: View {
         VStack(alignment: .leading, spacing: 14) {
             Label(ui("配置图表"), systemImage: "chart.bar.fill").font(.title2.bold())
             Form {
-                TextField(ui("标题"), text: $card.title)
+                WorkbenchField(ui("标题"), text: $card.title)
                 WorkbenchChoice(ui("图表"), selection: $card.kind, display: { Label(card.kind.caption, systemImage: card.kind.symbol) }) {
                     ForEach(DashboardCard.Kind.allCases, id: \.self) { kind in
                         Label(kind.caption, systemImage: kind.symbol).tag(kind)
@@ -89,10 +89,10 @@ struct DashboardCardEditor: View {
                         }
                     }
                 } else {
-                    TextField(ui("分类列"), text: $card.categoryColumn, prompt: Text(ui("默认第一列")))
-                    TextField(ui("数值列"), text: $card.valueColumn, prompt: Text(ui("默认第二列")))
+                    WorkbenchField(ui("分类列"), text: $card.categoryColumn, prompt: ui("默认第一列"))
+                    WorkbenchField(ui("数值列"), text: $card.valueColumn, prompt: ui("默认第二列"))
                 }
-                TextField(ui("筛选文本"), text: $card.filter, prompt: Text(ui("可选")))
+                WorkbenchField(ui("筛选文本"), text: $card.filter, prompt: ui("可选"))
             }
             if guided {
                 Text(error.isEmpty ? ui("数据库按分类聚合，最多显示 100 类") : error).foregroundStyle(.secondary)
